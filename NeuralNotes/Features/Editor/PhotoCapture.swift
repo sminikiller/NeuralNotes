@@ -81,6 +81,7 @@ struct PhotoCropPanel: View {
     @State private var rendering = false
     @State private var notice = ""
     @State private var dragPoint: CGPoint?
+    @State private var cornerDragOrigin: CGPoint?
     @State private var editGeneration = 0
 
     private var quad: PerspectiveQuad { edit.perspective ?? .full }
@@ -88,7 +89,7 @@ struct PhotoCropPanel: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Picker("Modifica foto", selection: $mode) { Text("Rettangolo").tag(0); Text("Raddrizza").tag(1) }.pickerStyle(.segmented)
+                Picker("Modifica foto", selection: $mode) { Text("Ritaglia").tag(0); Text("Raddrizza").tag(1) }.pickerStyle(.segmented)
                 Text(notice.isEmpty ? hint : notice).font(.caption).foregroundStyle(.secondary)
                 GeometryReader { geometry in
                     let picture = preview ?? image
@@ -128,6 +129,11 @@ struct PhotoCropPanel: View {
         }
         if mode == 1 {
             Button("Rileva bordi", systemImage: "viewfinder") { Task { await detect() } }.disabled(detecting)
+            Button("Ritaglia dopo aver raddrizzato", systemImage: "crop") {
+                notice = "Trascina sulla foto raddrizzata per scegliere il ritaglio."
+                mode = 0
+            }.disabled(rendering || !quad.isConvex)
+                .accessibilityIdentifier("photoCropAfterStraighten")
         } else {
             Button("Quadrato", systemImage: "square") { edit.crop = PhotoCropGeometry.square(image: (preview ?? image).size) }
         }
@@ -154,7 +160,7 @@ struct PhotoCropPanel: View {
             }
         }.coordinateSpace(name: "photoQuad").contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 3).onChanged { value in
-                guard mode == 0 else { return }
+                guard mode == 0, !rendering else { return }
                 let crop = PhotoCropGeometry.dragged(start: value.startLocation, end: value.location, size: size)
                 if crop.width >= 0.01, crop.height >= 0.01 { edit.crop = crop }
             }, including: mode == 0 ? .all : .subviews)
@@ -179,8 +185,10 @@ struct PhotoCropPanel: View {
                 .onChanged { value in
                     guard !rendering else { return }
                     editGeneration += 1
-                    let x = min(1, max(0, value.location.x / max(1, size.width)))
-                    let y = min(1, max(0, value.location.y / max(1, size.height)))
+                    let origin = cornerDragOrigin ?? displayed(quad.points[index], size: size)
+                    cornerDragOrigin = origin
+                    let x = min(1, max(0, (origin.x + value.translation.width) / max(1, size.width)))
+                    let y = min(1, max(0, (origin.y + value.translation.height) / max(1, size.height)))
                     let p: PerspectivePoint
                     switch edit.quarterTurns {
                     case 1: p = .init(x: y, y: 1 - x)
@@ -191,8 +199,8 @@ struct PhotoCropPanel: View {
                     var points = quad.points; points[index] = p
                     let candidate = PerspectiveQuad(topLeft: points[0], topRight: points[1], bottomRight: points[2], bottomLeft: points[3])
                     if candidate.isConvex { edit.perspective = candidate; edit.crop = .full }
-                    dragPoint = CGPoint(x: x * size.width, y: y * size.height)
-                }.onEnded { _ in dragPoint = nil }).position(point)
+                    dragPoint = displayed(quad.points[index], size: size)
+                }.onEnded { _ in dragPoint = nil; cornerDragOrigin = nil }).position(point)
     }
     private func displayed(_ p: PerspectivePoint, size: CGSize) -> CGPoint {
         let q: PerspectivePoint
@@ -205,12 +213,21 @@ struct PhotoCropPanel: View {
         return CGPoint(x: q.x * size.width, y: q.y * size.height)
     }
     private func magnifier(_ picture: UIImage, at finger: CGPoint, size: CGSize) -> some View {
-        Image(uiImage: picture).resizable().frame(width: size.width * 2.5, height: size.height * 2.5)
-            .offset(x: 44 - finger.x * 2.5, y: 44 - finger.y * 2.5)
-            .frame(width: 88, height: 88, alignment: .topLeading).clipShape(Circle())
-            .overlay(Circle().stroke(.white, lineWidth: 3)).shadow(radius: 5)
-            .position(x: min(max(44, finger.x), max(44, size.width - 44)), y: min(finger.y + 76, max(44, size.height - 44)))
-            .allowsHitTesting(false)
+        let above = finger.y >= 120
+        return Color.black.frame(width: 88, height: 88).overlay(alignment: .topLeading) {
+            Image(uiImage: picture).resizable()
+                .frame(width: size.width * 2.5, height: size.height * 2.5)
+                .offset(x: 44 - finger.x * 2.5, y: 44 - finger.y * 2.5)
+        }.clipShape(Circle())
+            .overlay {
+                Image(systemName: "plus").font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                    .shadow(color: .black, radius: 1)
+            }
+            .overlay(Circle().strokeBorder(.white, lineWidth: 3)).shadow(radius: 5)
+            .position(x: min(max(44, finger.x), max(44, size.width - 44)),
+                      y: max(44, min(max(44, size.height - 44), finger.y + (above ? -76 : 76))))
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
     private func rotate(_ amount: Int) {
         editGeneration += 1; edit.quarterTurns = (edit.quarterTurns + amount + 4) % 4; edit.crop = .full
@@ -233,7 +250,7 @@ struct PhotoCropPanel: View {
         let detected = await PhotoPerspective.detect(image)
         defer { detecting = false }
         guard !Task.isCancelled, generation == editGeneration else { return }
-        if let detected { edit.perspective = detected; edit.crop = .full; notice = "Regola i quattro angoli, poi conferma." }
+        if let detected { edit.perspective = detected; edit.crop = .full; notice = "Regola i quattro angoli, poi ritaglia o usa la foto." }
         else { notice = "Bordi non rilevati: trascina i quattro angoli." }
     }
 }
@@ -255,7 +272,9 @@ struct PhotoCropUITestHost: View {
     }
     var body: some View {
         VStack {
-            Text("Rotazione \(edit.quarterTurns) · migliora \(edit.enhanced ? "sì" : "no") · bordi \(edit.perspective == .full ? "no" : "sì")").accessibilityIdentifier("photoTestResult")
+            Text("Rotazione \(edit.quarterTurns) · migliora \(edit.enhanced ? "sì" : "no") · bordi \(edit.perspective == .full ? "no" : "sì")")
+                .accessibilityIdentifier("photoTestResult")
+                .accessibilityValue(edit.crop == .full ? "Foto intera" : "Ritaglio applicato")
             Button("Riapri foto") { showing = true }
         }.fullScreenCover(isPresented: $showing) {
             PhotoCropPanel(image: image, initial: edit.crop, adjustment: edit, straighten: true) { edit = $0 }

@@ -676,7 +676,9 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
             guard model.page?.texts.contains(where: { $0.id == id }) == true else { return nil }
             model.chooseTool(.objects)
         }
-        if id != inkID && !model.selectedIDs.contains(id) { model.selectedObjectID = id }; refresh()
+        let isImage = model.page?.images.contains(where: { $0.id == id }) == true
+        if isImage || (id != inkID && !model.selectedIDs.contains(id)) { model.selectedObjectID = id }
+        refresh()
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let model = self?.model else { return nil }
             let copy = UIAction(title: "Copia", image: UIImage(systemName: "doc.on.doc")) { _ in model.copySelection() }
@@ -703,6 +705,12 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
             let cut = UIAction(title: "Taglia", image: UIImage(systemName: "scissors")) { _ in model.cutSelection() }
             if id == self?.inkID { return UIMenu(children: [cut, copy, duplicate, remove]) }
             let paste = UIAction(title: "Incolla", image: UIImage(systemName: "doc.on.clipboard")) { _ in Task { await model.pasteSelection() } }
+            if isImage {
+                let crop = UIAction(title: "Ritaglia", image: UIImage(systemName: "crop")) { _ in model.imageCropRequest += 1 }
+                let straighten = UIAction(title: "Raddrizza", image: UIImage(systemName: "viewfinder")) { _ in model.imageStraightenRequest += 1 }
+                let more = UIMenu(title: "Altre azioni", children: [straighten, duplicate, front, back, lock, ai])
+                return UIMenu(children: [copy, paste, cut, crop, remove, more])
+            }
             var items: [UIMenuElement] = [edit, cut, copy, paste, duplicate, ai, UIMenu(title: "Livelli", children: [front, back, lock]), remove]
             if model.page?.shapes?.contains(where: { $0.id == id }) == true || model.page?.connectors?.contains(where: { $0.id == id }) == true {
                 items.insert(UIAction(title: "Modifica etichetta", image: UIImage(systemName: "textformat")) { _ in model.editDiagramLabel(id) }, at: 1)
@@ -720,11 +728,6 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
                     UIAction(title: action.title, attributes: model.arrangementCount < action.minimumCount ? .disabled : []) { _ in model.arrangeSelection(action) }
                 }
                 items.insert(UIMenu(title: "Allinea e distribuisci", children: actions), at: 1)
-            }
-            if model.page?.images.contains(where: { $0.id == id }) == true {
-                items.insert(UIAction(title: "Raddrizza immagine", image: UIImage(systemName: "viewfinder")) { _ in
-                    model.selectedObjectID = id; model.imageStraightenRequest += 1
-                }, at: 1)
             }
             if !lens.isEmpty { items.insert(UIMenu(title: "", options: .displayInline, children: lens), at: 0) }
             return UIMenu(children: items)

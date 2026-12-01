@@ -66,6 +66,7 @@ struct EditorView: View {
             .onChange(of: model.shapeStyleRequest) { _, _ in panel = .shapeStyle }
             .onChange(of: model.connectorStyleRequest) { _, _ in panel = .connectorStyle }
             .onChange(of: model.imageStraightenRequest) { _, _ in openImageCrop(straighten: true) }
+            .onChange(of: model.imageCropRequest) { _, _ in openImageCrop() }
             .onChange(of: model.searchRequest) { _, _ in panel = .search }
             .onChange(of: model.globalSearchRequest) { _, _ in panel = .globalSearch }
             .onChange(of: model.openNotebookRequest) { _, _ in notebookSwitching?.open() }

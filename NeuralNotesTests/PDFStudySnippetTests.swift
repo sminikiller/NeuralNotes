@@ -44,6 +44,30 @@ final class PDFStudySnippetTests: XCTestCase {
         let bounded = try XCTUnwrap(UIImage(data: large)?.cgImage)
         XCTAssertLessThanOrEqual(bounded.width, 2048); XCTAssertLessThanOrEqual(bounded.height, 2048)
     }
+    func testPowerPointStudyCopyKeepsSlideSizeAndMediaWhileHidingCommentsAndEntranceObjects() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pptx")
+        let fixture = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAIAGKTgV3uaZDUSwAAAFkAAAAUAAAAcHB0L3ByZXNlbnRhdGlvbi54bWyzKbAqKEotTs0rSSzJzM9TqMjNySu2KrBVKi3KsyrOyUxJVbKzKQCyUoKrFJIrbJUsDU1MDAwMlBSSK22VzCxMLUAcfTsbfVSD7ABQSwMEFAAAAAgAYpOBXbEHFeefAAAAGgEAABUAAABwcHQvc2xpZGVzL3NsaWRlMS54bWx9kDsKwzAMhq8ifAFP7RBsQ+lYKB1yAWOLIOo4wnIfx2/qNH0sXSQh6f/0MNxJinAfU5aOrbqUPCcoonJmLnFfEJfoacPxeipA0aqN0s74rr6UflHG4m/KHRBZgCehSlM2em5zRq8MpvCL2v5B7ZjRF4EpQ0gUzh9Yw+jvFSuNlIfG7jNwQcG6T17EKsy1rAcNFYTfc3Xrbn7V6/YS9wBQSwMEFAAAAAgAYpOBXb9OKY9rAAAAwwAAACAAAABwcHQvc2xpZGVzL19yZWxzL3NsaWRlMS54bWwucmVsc7MJSs1JLMnMzyvOyCwotrNB5ip4ptgqFXmmGCophFQWpNoqlRblWeWnpWUmp+on5+fmpuaVFAOlEovSU0tslfT04IIwhqFeRW6Okj52U42wmJqZm5ieimJkbmpKZiJE3FCvIC8dZJo+qpsBUEsDBBQAAAAIAGKTgV2rF8M3FwAAABUAAAAUAAAAcHB0L21lZGlhL2ltYWdlMS5wbmcrzUvOSMxLT01RyMxNTE9VSKosSS0GAFBLAQIUABQAAAAIAGKTgV3uaZDUSwAAAFkAAAAUAAAAAAAAAAAAAACAAQAAAABwcHQvcHJlc2VudGF0aW9uLnhtbFBLAQIUABQAAAAIAGKTgV2xBxXnnwAAABoBAAAVAAAAAAAAAAAAAACAAX0AAABwcHQvc2xpZGVzL3NsaWRlMS54bWxQSwECFAAUAAAACABik4Fdv04pj2sAAADDAAAAIAAAAAAAAAAAAAAAgAFPAQAAcHB0L3NsaWRlcy9fcmVscy9zbGlkZTEueG1sLnJlbHNQSwECFAAUAAAACABik4FdqxfDNxcAAAAVAAAAFAAAAAAAAAAAAAAAgAH4AQAAcHB0L21lZGlhL2ltYWdlMS5wbmdQSwUGAAAAAAQABAAVAQAAQQIAAAAA"))
+        try fixture.write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let opening = try XCTUnwrap(StaticPresentation.prepare(source, showAnimatedObjects: false))
+        let all = try XCTUnwrap(StaticPresentation.prepare(source, showAnimatedObjects: true))
+        defer {
+            try? FileManager.default.removeItem(at: opening.url)
+            try? FileManager.default.removeItem(at: all.url)
+        }
+        let result = try Data(contentsOf: opening.url)
+        let full = try Data(contentsOf: all.url)
+        XCTAssertEqual(opening.paperSize, CGSize(width: 960, height: 720))
+        XCTAssertNotNil(result.range(of: Data("Keeps position".utf8)))
+        XCTAssertNil(result.range(of: Data("Appears on click".utf8)))
+        XCTAssertNotNil(full.range(of: Data("Appears on click".utf8)))
+        XCTAssertNil(full.range(of: Data("<p:timing".utf8)))
+        XCTAssertNil(full.range(of: Data("urn:office/comments".utf8)))
+        XCTAssertNotNil(full.range(of: Data("urn:office/image".utf8)))
+        XCTAssertNotNil(full.range(of: Data("ppt/media/image1.png".utf8)))
+        XCTAssertEqual(try Data(contentsOf: source), fixture)
+    }
+
     @MainActor func testSidePDFResumesOnSavedPageUsingANewController() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -54,7 +78,7 @@ final class PDFStudySnippetTests: XCTestCase {
         var saved = -1
         reader.didReadPage = { _, page in saved = page }
         reader.attach(view); reader.load(file: url.lastPathComponent, package: url.deletingLastPathComponent(), index: 0)
-        view.go(to: try XCTUnwrap(view.document?.page(at: 3))); reader.detach()
+        reader.go(to: 3); XCTAssertEqual(reader.pageCount, 5); XCTAssertEqual(reader.currentIndex, 3); reader.detach()
         XCTAssertEqual(saved, 3)
         let next = PDFStudyController(), reopened = PDFView(frame: view.frame)
         next.attach(reopened); next.load(file: url.lastPathComponent, package: url.deletingLastPathComponent(), index: saved)

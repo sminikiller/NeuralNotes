@@ -144,6 +144,11 @@ struct EditorQuickToolbar: View {
                         .accessibilityLabel("Copia selezione")
                 }
                 Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
+                if selectedImage {
+                    Button("Taglia", systemImage: "scissors") { model.cutSelection() }
+                    Button("Ritaglia", systemImage: "crop", action: crop)
+                    Button("Elimina", systemImage: "trash", role: .destructive) { model.deleteSelectedObject() }
+                }
                 MoveSelectionMenu(model: model).labelStyle(.iconOnly)
                 if hasSelection && model.pages.count > 1 {
                     Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") {
@@ -162,7 +167,9 @@ struct EditorQuickToolbar: View {
                 Menu {
                     if hasSelection {
                         Section {
-                            SelectionEditButtons(model: model)
+                            if selectedImage {
+                                Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }
+                            } else { SelectionEditButtons(model: model) }
                             if model.selectedIDs.count == 1, model.selectedShapes.isEmpty, model.selectedConnector == nil {
                                 Button("Modifica oggetto", systemImage: "pencil") { model.editSelection() }
                             }
@@ -174,7 +181,6 @@ struct EditorQuickToolbar: View {
                             Button("Ruota a sinistra 15°") { model.transformSelection(degrees: -15) }
                         }
                         if selectedImage {
-                            Button("Ritaglia immagine", systemImage: "crop", action: crop)
                             Button("Raddrizza immagine", systemImage: "viewfinder") { model.imageStraightenRequest += 1 }
                             Button("Ruota immagine", systemImage: "rotate.right") { model.rotateSelectedImage() }
                         }

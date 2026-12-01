@@ -64,6 +64,7 @@ final class EditorViewModel {
     var selectionImageShareRequest = 0
     var objectEditorRequest = 0
     var imageStraightenRequest = 0
+    var imageCropRequest = 0
     var ink = Color.black
     var thickness: Double = 3
     var selectionWidth: Double = 3
@@ -628,7 +629,21 @@ final class EditorViewModel {
             // even when both pages have the same size and stroke count.
             if clearingPresentation { canvas.drawing = PKDrawing() }
             canvas.drawing = PKDrawing(strokes: drawing.strokes)
-            if clearingPresentation { canvas.setNeedsLayout(); canvas.layoutIfNeeded() }
+            if clearingPresentation {
+                // Force the tiled ink renderer to discard off-screen tiles too.
+                // Preserve the viewport and keep the delegate detached during the reset.
+                let zoom = canvas.zoomScale, offset = canvas.contentOffset
+                let alternate = zoom < canvas.maximumZoomScale
+                    ? min(canvas.maximumZoomScale, zoom * 1.02)
+                    : max(canvas.minimumZoomScale, zoom * 0.98)
+                if alternate != zoom { canvas.setZoomScale(alternate, animated: false) }
+                canvas.setNeedsLayout(); canvas.layoutIfNeeded()
+                if alternate != zoom {
+                    canvas.setZoomScale(zoom, animated: false)
+                    canvas.setContentOffset(offset, animated: false)
+                    canvas.layoutIfNeeded()
+                }
+            }
             canvas.setNeedsDisplay()
         }
         canvas.undoManager?.removeAllActions()
