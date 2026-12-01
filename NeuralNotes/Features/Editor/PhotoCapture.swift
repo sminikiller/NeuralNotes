@@ -131,11 +131,13 @@ struct PhotoCropPanel: View {
             Button("Rileva bordi", systemImage: "viewfinder") { Task { await detect() } }.disabled(detecting)
             Button("Ritaglia dopo aver raddrizzato", systemImage: "crop") {
                 notice = "Trascina sulla foto raddrizzata per scegliere il ritaglio."
+                rendering = true
                 mode = 0
-            }.disabled(rendering || !quad.isConvex)
+            }.disabled(!quad.isConvex)
                 .accessibilityIdentifier("photoCropAfterStraighten")
         } else {
             Button("Quadrato", systemImage: "square") { edit.crop = PhotoCropGeometry.square(image: (preview ?? image).size) }
+                .disabled(rendering)
         }
         Button { rotate(-1) } label: { Image(systemName: "rotate.left") }.accessibilityLabel("Ruota di 90 gradi a sinistra")
         Button { rotate(1) } label: { Image(systemName: "rotate.right") }.accessibilityLabel("Ruota di 90 gradi a destra")

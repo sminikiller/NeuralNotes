@@ -12,10 +12,15 @@ final class PhotoPerspectiveUITests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 45, dy: 35)))
         app.buttons["Ruota di 90 gradi a destra"].tap()
         app.buttons["photoEnhance"].tap()
-        app.buttons["photoCropAfterStraighten"].tap()
+        let moveToCrop = app.buttons["photoCropAfterStraighten"]
+        XCTAssertTrue(moveToCrop.waitForExistence(timeout: 5))
+        moveToCrop.tap()
+        let square = app.buttons["Quadrato"]
+        XCTAssertTrue(square.waitForExistence(timeout: 5))
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: square)], timeout: 10)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)
         wait(for: [ready], timeout: 10)
-        app.buttons["Quadrato"].tap()
+        square.tap()
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); attachment.name = "photo-perspective-preview"; attachment.lifetime = .keepAlways; add(attachment)
         confirm.tap()
         let result = app.staticTexts["photoTestResult"]; XCTAssertTrue(result.waitForExistence(timeout: 5))
