@@ -11,6 +11,7 @@ struct PDFResearchTerm: Identifiable {
 /// remain available, and no annotation is written to an external document.
 @MainActor
 final class ConceptPDFView: PDFView {
+    var slideScroll: StudySlideScrollPosition?
     var conceptMode = false { didSet { conceptGesture.isEnabled = conceptMode } }
     var snippetURL: URL?
     var onSnippet: ((PDFSnippetRequest) -> Void)?
@@ -24,6 +25,7 @@ final class ConceptPDFView: PDFView {
     private lazy var snippetOverlay = PDFSnippetOverlay(pdfView: self)
     override func layoutSubviews() {
         super.layoutSubviews()
+        slideScroll?.bind(to: self)
         snippetOverlay.frame = bounds
         if snippetMode { bringSubviewToFront(snippetOverlay) }
     }

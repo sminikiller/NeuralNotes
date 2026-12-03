@@ -98,6 +98,59 @@ final class PDFStudySnippetTests: XCTestCase {
         return bytes
     }
 
+    @MainActor func testSlideScrubberTracksScrollOffsetsAndReplacesTheNativeIndicator() async throws {
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 420)
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 300)).pdfData { output in
+            for _ in 0..<12 { output.beginPage() }
+        }
+        let view = ConceptPDFView(frame: frame)
+        let position = StudySlideScrollPosition()
+        view.slideScroll = position
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.document = try XCTUnwrap(PDFDocument(data: data))
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+
+        var ancestor = view.documentView?.superview
+        while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+        let scroll = try XCTUnwrap(ancestor as? UIScrollView)
+        XCTAssertFalse(scroll.showsVerticalScrollIndicator)
+        let top = -scroll.adjustedContentInset.top
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        let distance = bottom - top
+        XCTAssertGreaterThan(distance, 0)
+
+        func checkProgress(_ fraction: CGFloat) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while abs((position.progress ?? -1) - fraction) > 0.001, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(try XCTUnwrap(position.progress), fraction, accuracy: 0.001)
+        }
+
+        scroll.contentOffset.y = top + distance * 0.02
+        try await checkProgress(0.02)
+        let visiblePage = try XCTUnwrap(view.currentPage)
+        scroll.contentOffset.y += distance * 0.01
+        try await checkProgress(0.03)
+        XCTAssertTrue(view.currentPage === visiblePage, "The thumb must travel even within a single slide.")
+
+        position.seek(to: 0.75)
+        XCTAssertEqual(scroll.contentOffset.y, top + distance * 0.75, accuracy: 1)
+        try await checkProgress(0.75)
+        position.seek(to: 2)
+        XCTAssertEqual(scroll.contentOffset.y, bottom, accuracy: 1)
+        try await checkProgress(1)
+
+        let pdf = ConceptPDFView(frame: frame)
+        pdf.document = try XCTUnwrap(PDFDocument(data: data))
+        pdf.layoutIfNeeded()
+        ancestor = pdf.documentView?.superview
+        while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+        XCTAssertTrue(try XCTUnwrap(ancestor as? UIScrollView).showsVerticalScrollIndicator)
+    }
+
     @MainActor func testSidePDFResumesOnSavedPageUsingANewController() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }

@@ -183,6 +183,7 @@ private struct StudyPDFView: UIViewRepresentable {
     func makeUIView(context: Context) -> ConceptPDFView {
         let view = ConceptPDFView(); view.autoScales = true; view.displayMode = .singlePageContinuous; view.displayDirection = .vertical
         if presentation {
+            view.slideScroll = StudySlideScrollPosition()
             view.backgroundColor = UIColor(white: 0.18, alpha: 1)
             view.displaysPageBreaks = true
             view.pageBreakMargins = UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
@@ -196,6 +197,141 @@ private struct StudyPDFView: UIViewRepresentable {
         view.conceptMode = conceptMode; view.onConcept = onConcept
         view.snippetMode = clipping; view.snippetURL = external ?? package.appendingPathComponent(file); view.onSnippet = onSnippet
         controller.attach(view); controller.load(file: file, package: package, index: index, external: external); controller.syncMarkups(pages)
+    }
+}
+
+@MainActor @Observable
+final class StudySlideScrollPosition {
+    private(set) var progress: CGFloat?
+    @ObservationIgnored private weak var scrollView: UIScrollView?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var sampleScheduled = false
+
+    func bind(to view: PDFView) {
+        var ancestor = view.documentView?.superview
+        while let candidate = ancestor, candidate !== view {
+            if let scrollView = candidate as? UIScrollView {
+                updateScrollView(scrollView)
+                return
+            }
+            ancestor = candidate.superview
+        }
+        updateScrollView(nil)
+    }
+
+    private func updateScrollView(_ scrollView: UIScrollView?) {
+        if self.scrollView !== scrollView {
+            self.scrollView = scrollView
+            observations.removeAll()
+            if let scrollView {
+                // Observe PDFKit's scrolling without replacing its delegate.
+                observations = [
+                    scrollView.observe(\.contentOffset) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.scheduleSample() }
+                    },
+                    scrollView.observe(\.contentSize) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.scheduleSample() }
+                    }
+                ]
+            }
+        }
+        if let scrollView, scrollView.showsVerticalScrollIndicator {
+            scrollView.showsVerticalScrollIndicator = false
+        }
+        scheduleSample()
+    }
+
+    private func verticalRange(in scrollView: UIScrollView) -> ClosedRange<CGFloat>? {
+        let insets = scrollView.adjustedContentInset
+        let top = -insets.top
+        let bottom = scrollView.contentSize.height - scrollView.bounds.height + insets.bottom
+        return bottom > top ? top...bottom : nil
+    }
+
+    private func scheduleSample() {
+        guard !sampleScheduled else { return }
+        sampleScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            sampleScheduled = false
+            let progress = scrollView.flatMap { view in
+                verticalRange(in: view).map { range in
+                    let fraction = (view.contentOffset.y - range.lowerBound) / (range.upperBound - range.lowerBound)
+                    return min(1, max(0, fraction))
+                }
+            }
+            if self.progress != progress { self.progress = progress }
+        }
+    }
+
+    func seek(to fraction: CGFloat) {
+        guard let scrollView, let range = verticalRange(in: scrollView) else { return }
+        let y = range.lowerBound + min(1, max(0, fraction)) * (range.upperBound - range.lowerBound)
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
+    }
+}
+
+@MainActor
+private struct StudySlideScrubber: View {
+    let controller: PDFStudyController
+    let scroll: StudySlideScrollPosition
+    @State private var dragStart: CGFloat?
+    @GestureState private var dragging = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let progress = scroll.progress {
+                let travel = max(1, geometry.size.height - 44)
+                scrubber(progress: progress, travel: travel)
+                    .position(x: geometry.size.width / 2, y: 22 + travel * progress)
+            }
+        }
+        .coordinateSpace(name: "studySlideScrubber")
+        .frame(width: 44).padding(.trailing, 4)
+        .onChange(of: dragging) { _, active in
+            if !active { dragStart = nil }
+        }
+    }
+
+    private func scrubber(progress: CGFloat, travel: CGFloat) -> some View {
+        Capsule().fill(Brand.accent)
+            .frame(width: dragging ? 7 : 4, height: dragging ? 34 : 24)
+            .padding(1).background(.black.opacity(0.5), in: Capsule())
+            .animation(.easeOut(duration: 0.12), value: dragging)
+            .frame(width: 44, height: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("studySlideScrubber"))
+                .updating($dragging) { _, state, _ in state = true }
+                .onChanged { gesture in
+                    let start = dragStart ?? progress
+                    dragStart = start
+                    scroll.seek(to: start + gesture.translation.height / travel)
+                }
+                .onEnded { gesture in
+                    if let dragStart {
+                        scroll.seek(to: dragStart + gesture.translation.height / travel)
+                        self.dragStart = nil
+                    }
+                })
+            .accessibilityLabel("Scorri le slide")
+            .accessibilityIdentifier("studySlideScrubber")
+            .accessibilityValue("\(controller.currentIndex + 1) di \(controller.pageCount)")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: controller.go(to: controller.currentIndex + 1)
+                case .decrement: controller.go(to: controller.currentIndex - 1)
+                @unknown default: break
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if dragging {
+                    Text("\(controller.currentIndex + 1) / \(controller.pageCount)")
+                        .font(.caption.monospacedDigit().weight(.medium)).fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                        .offset(x: -16).accessibilityHidden(true).allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -213,7 +349,6 @@ struct PDFStudyPanel: View {
     @State private var slidePDF: URL?
     @State private var slideFallback = false
     @State private var showAnimatedObjects = false
-    @State private var scrubSlide: Int?
     @State private var scoped = false
     @State private var conceptMode = false
     @State private var clipping = false
@@ -242,8 +377,10 @@ struct PDFStudyPanel: View {
             }
             documentView.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .trailing) {
-                    if showingSlides, slidePDF != nil, controller.pageCount > 1, !clipping, !conceptMode {
-                        slideScrubber
+                    if showingSlides, slidePDF != nil, !clipping, !conceptMode,
+                       let scroll = (controller.view as? ConceptPDFView)?.slideScroll {
+                        StudySlideScrubber(controller: controller, scroll: scroll)
+                            .id(slidePDF)
                     }
                 }
             if controller.hasSelection { selectionCommands }
@@ -314,51 +451,6 @@ struct PDFStudyPanel: View {
             Button { controller.capturePosition(); close() } label: { Image(systemName: "xmark").frame(width: 38, height: 44) }
                 .accessibilityLabel("Chiudi pannello").accessibilityIdentifier("closeStudyInspector")
         }.buttonStyle(.plain).foregroundStyle(Brand.accent).padding(.horizontal, 8)
-    }
-    private var slideScrubber: some View {
-        GeometryReader { geometry in
-            let last = max(1, controller.pageCount - 1)
-            let travel = max(1, geometry.size.height - 44)
-            let current = scrubSlide ?? controller.currentIndex
-            let y = 22 + travel * CGFloat(current) / CGFloat(last)
-
-            Capsule().fill(Brand.accent)
-                .frame(width: scrubSlide == nil ? 4 : 7, height: scrubSlide == nil ? 24 : 34)
-                .padding(2).background(.thinMaterial, in: Capsule())
-                .frame(width: 32, height: 44, alignment: .trailing)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("studySlideScrubber"))
-                    .onChanged { slide in
-                        let start = CGFloat(controller.currentIndex) / CGFloat(last)
-                        let fraction = min(1, max(0, start + slide.translation.height / travel))
-                        scrubSlide = Int((fraction * CGFloat(last)).rounded())
-                    }.onEnded { _ in
-                        if let scrubSlide { controller.go(to: scrubSlide) }
-                        scrubSlide = nil
-                    })
-                .accessibilityLabel("Scorri le slide")
-                .accessibilityIdentifier("studySlideScrubber")
-                .accessibilityValue("\(controller.currentIndex + 1) di \(controller.pageCount)")
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment: controller.go(to: controller.currentIndex + 1)
-                    case .decrement: controller.go(to: controller.currentIndex - 1)
-                    @unknown default: break
-                    }
-                }
-                .overlay(alignment: .trailing) {
-                    if let scrubSlide {
-                        Text("\(scrubSlide + 1) / \(controller.pageCount)")
-                            .font(.caption.monospacedDigit().weight(.medium)).fixedSize()
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(.regularMaterial, in: Capsule())
-                            .offset(x: -32).accessibilityHidden(true).allowsHitTesting(false)
-                    }
-                }
-                .animation(.easeOut(duration: 0.12), value: scrubSlide != nil)
-                .position(x: geometry.size.width / 2, y: y)
-        }.coordinateSpace(name: "studySlideScrubber")
-            .frame(width: 32).padding(.trailing, 4)
     }
     private var selectionCommands: some View {
         HStack {
@@ -508,7 +600,7 @@ struct PDFStudyPanel: View {
     }
     private func releaseReference() {
         if scoped { externalURL?.stopAccessingSecurityScopedResource() }
-        slidePDF = nil; slideFallback = false; scrubSlide = nil
+        slidePDF = nil; slideFallback = false
         scoped = false; externalURL = nil; controller.preparedExternal = nil
     }
     private func mark(_ kind: PDFMarkupKind) {
