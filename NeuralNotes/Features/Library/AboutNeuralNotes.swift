@@ -131,13 +131,21 @@ var appResourceBundle: Bundle {
 }
 
 private struct ThirdPartyNoticesView: View {
-    private var notices: String {
-        guard let url = appResourceBundle.url(forResource: "ThirdPartyNotices", withExtension: "txt"),
+    private func notices(_ resource: String) -> String {
+        guard let url = appResourceBundle.url(forResource: resource, withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return "Licenze non disponibili." }
         return text
     }
     var body: some View {
-        ScrollView { Text(notices).font(.footnote).textSelection(.enabled).padding().frame(maxWidth: .infinity, alignment: .leading) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                NavigationLink("Motore PowerPoint e font") {
+                    ScrollView { Text(notices("PresentationRendererNotices")).font(.footnote).textSelection(.enabled).padding() }
+                        .navigationTitle("Licenze PowerPoint")
+                }
+                Text(notices("ThirdPartyNotices")).font(.footnote).textSelection(.enabled)
+            }.padding().frame(maxWidth: .infinity, alignment: .leading)
+        }
             .navigationTitle("Licenze")
     }
 }

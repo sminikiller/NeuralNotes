@@ -46,6 +46,8 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         monitor.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue), NSNumber(value: UITouch.TouchType.direct.rawValue)]
         host.canvas.addGestureRecognizer(monitor)
     }
+
+    func attach(to canvas: PKCanvasView) { canvas.addGestureRecognizer(monitor) }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let model, (!model.zoomWritingOpen || zoomWritingInput), model.hasLease, model.canEditActiveLayer, !model.loading, !model.navigating, model.editingTextID == nil else { return false }
         if model.audio?.replayInk == true && model.audio?.playingSessionID != nil { return false }

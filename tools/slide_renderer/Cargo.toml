@@ -1,0 +1,16 @@
+[package]
+name = "neuralnotes-slide-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+deckcraft-pptx.workspace = true
+deckcraft-ppt.workspace = true
+deckcraft-model.workspace = true
+deckcraft-anim.workspace = true
+deckcraft-pdf.workspace = true
+deckcraft-fonts.workspace = true

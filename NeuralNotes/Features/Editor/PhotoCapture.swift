@@ -88,9 +88,11 @@ struct PhotoCropPanel: View {
     private var previewKey: String { "\(mode)|\(mode == 0 ? String(describing: edit.perspective) : "corners")|\(edit.quarterTurns)|\(edit.enhanced)" }
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                Picker("Modifica foto", selection: $mode) { Text("Ritaglia").tag(0); Text("Raddrizza").tag(1) }.pickerStyle(.segmented)
+            VStack(spacing: 8) {
+                Picker("Modifica foto", selection: $mode) { Text("Ritaglia").tag(0); Text("Raddrizza").tag(1) }
+                    .pickerStyle(.segmented).frame(maxWidth: 340)
                 Text(notice.isEmpty ? hint : notice).font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                 GeometryReader { geometry in
                     let picture = preview ?? image
                     let size = PhotoCropGeometry.fittedSize(image: picture.size, available: geometry.size)
@@ -98,7 +100,8 @@ struct PhotoCropPanel: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 controls
-            }.padding().navigationTitle(title)
+            }.padding(.horizontal, 12).padding(.bottom, 6)
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Annulla") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
@@ -117,10 +120,13 @@ struct PhotoCropPanel: View {
     }
 
     private var controls: some View {
-        ViewThatFits {
-            HStack { editButtons }
-            VStack { editButtons }
-        }.buttonStyle(.bordered)
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) { editButtons }
+                .frame(minHeight: 44)
+                .containerRelativeFrame(.horizontal) { width, _ in width }
+        }.scrollIndicators(.hidden).frame(height: 48)
+            .labelStyle(.iconOnly).buttonStyle(.bordered).controlSize(.large)
+            .accessibilityIdentifier("photoEditToolbar")
     }
     @ViewBuilder private var editButtons: some View {
         Button("Tutto", systemImage: "arrow.up.left.and.arrow.down.right") {
@@ -134,17 +140,18 @@ struct PhotoCropPanel: View {
                 rendering = true
                 mode = 0
             }.disabled(!quad.isConvex)
+                .tint(Brand.accent)
                 .accessibilityIdentifier("photoCropAfterStraighten")
         } else {
             Button("Quadrato", systemImage: "square") { edit.crop = PhotoCropGeometry.square(image: (preview ?? image).size) }
-                .disabled(rendering)
+                .accessibilityIdentifier("photoCropSquare").disabled(rendering)
         }
         Button { rotate(-1) } label: { Image(systemName: "rotate.left") }.accessibilityLabel("Ruota di 90 gradi a sinistra")
         Button { rotate(1) } label: { Image(systemName: "rotate.right") }.accessibilityLabel("Ruota di 90 gradi a destra")
         Button { edit.enhanced.toggle() } label: { Label("Migliora", systemImage: edit.enhanced ? "checkmark.circle.fill" : "wand.and.stars") }
             .tint(edit.enhanced ? Color.teal : Color.accentColor)
             .accessibilityIdentifier("photoEnhance").accessibilityValue(edit.enhanced ? "Attivo" : "Disattivo")
-        if detecting || rendering { ProgressView() }
+        if detecting || rendering { ProgressView().controlSize(.small).accessibilityLabel("Aggiorno la foto") }
     }
 
     private func photoCanvas(_ picture: UIImage, size: CGSize) -> some View {

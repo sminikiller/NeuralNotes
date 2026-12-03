@@ -6,7 +6,8 @@ struct MoveSelectionMenu: View {
     @Bindable var model: EditorViewModel
     @State private var showing = false
     var body: some View {
-        Button("Copia o sposta in un’altra pagina", systemImage: "doc.on.doc") { showing = true }
+        Button("Altra pagina", systemImage: "doc.badge.arrow.up") { showing = true }
+            .accessibilityLabel("Copia o sposta in un’altra pagina")
             .accessibilityIdentifier("selectionTransfer")
             .disabled(model.selectedIDs.isEmpty && !model.selectionIncludesInk)
             .sheet(isPresented: $showing) { SelectionDestinationPanel(model: model) }

@@ -26,6 +26,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     private var movingLensNote: UUID?
     private let fitTap = UITapGestureRecognizer()
     private let objectTap = UITapGestureRecognizer()
+    private let objectPan = SnapPanGestureRecognizer()
     private let pointerFitTap = UITapGestureRecognizer()
     private let labelTap = UITapGestureRecognizer()
     private let undoTap = UITapGestureRecognizer(), redoTap = UITapGestureRecognizer()
@@ -63,38 +64,44 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         for gesture in [fitTap, pointerFitTap] {
             gesture.cancelsTouchesInView = false; gesture.delaysTouchesBegan = false
             gesture.requiresExclusiveTouchType = false
-            gesture.delegate = self; host.canvas.addGestureRecognizer(gesture)
+            gesture.delegate = self
         }
         tap.require(toFail: fitTap)
         tap.require(toFail: pointerFitTap)
         labelTap.addTarget(self, action: #selector(fitPage(_:))); labelTap.numberOfTapsRequired = 2
         labelTap.name = "diagramLabelGesture"
         labelTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        labelTap.delegate = self; labelTap.cancelsTouchesInView = false; host.canvas.addGestureRecognizer(labelTap)
+        labelTap.delegate = self; labelTap.cancelsTouchesInView = false
         tap.require(toFail: labelTap)
         undoTap.numberOfTouchesRequired = 2; redoTap.numberOfTouchesRequired = 3
         undoTap.addTarget(self, action: #selector(historyTap(_:))); redoTap.addTarget(self, action: #selector(historyTap(_:)))
         undoTap.require(toFail: fitTap)
         for gesture in [undoTap, redoTap] {
             gesture.delegate = self; gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            host.canvas.addGestureRecognizer(gesture)
         }
         nextSwipe.direction = .left; previousSwipe.direction = .right
         nextVerticalSwipe.direction = .up; previousVerticalSwipe.direction = .down
         for swipe in pageSwipes {
             swipe.addTarget(self, action: #selector(turnPage(_:))); swipe.delegate = self
             swipe.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            host.canvas.addGestureRecognizer(swipe)
         }
-        let pan = SnapPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        let pan = objectPan
+        pan.addTarget(self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 2
         for gesture in [tap as UIGestureRecognizer, pan] {
             gesture.delegate = self
             gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.pencil.rawValue)]
             host.addGestureRecognizer(gesture)
         }
-        host.canvas.panGestureRecognizer.require(toFail: pan)
+        attach(to: host.canvas)
         host.addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func attach(to canvas: PKCanvasView) {
+        let gestures: [UIGestureRecognizer] = [fitTap, pointerFitTap, labelTap, undoTap, redoTap]
+        for gesture in gestures { canvas.addGestureRecognizer(gesture) }
+        for gesture in pageSwipes { canvas.addGestureRecognizer(gesture) }
+        canvas.panGestureRecognizer.require(toFail: objectPan)
     }
 
     func resetForPageChange() {

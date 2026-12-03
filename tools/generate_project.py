@@ -39,13 +39,15 @@ def make_project():
                         for p in (ROOT / base).rglob("*.swift"))
     ui_files = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "NeuralNotesUITests").rglob("*.swift"))
     resource_files = ["NeuralNotes/Resources/Assets.xcassets", "NeuralNotes/Resources/PrivacyInfo.xcprivacy",
-                      "NeuralNotes/Resources/Credits.json", "NeuralNotes/Resources/ThirdPartyNotices.txt"]
+                      "NeuralNotes/Resources/Credits.json", "NeuralNotes/Resources/ThirdPartyNotices.txt",
+                      "NeuralNotes/Resources/presentation-renderer.wasm",
+                      "NeuralNotes/Resources/PresentationRendererNotices.txt"]
     refs = {}
     for path in app_files + unit_files + ui_files + resource_files + ["NeuralNotes/Resources/Info.plist"]:
         kind = "sourcecode.swift" if path.endswith(".swift") else (
             "folder.assetcatalog" if path.endswith(".xcassets") else
             "text.json" if path.endswith(".json") else
-            "text" if path.endswith(".txt") else "text.plist.xml")
+            "text" if path.endswith(".txt") else "file" if path.endswith(".wasm") else "text.plist.xml")
         refs[path] = add("file:" + path,
             f"{{isa = PBXFileReference; lastKnownFileType = {kind}; path = {quote(path)}; sourceTree = SOURCE_ROOT;}}")
 

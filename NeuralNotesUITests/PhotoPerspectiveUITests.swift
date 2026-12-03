@@ -14,8 +14,10 @@ final class PhotoPerspectiveUITests: XCTestCase {
         app.buttons["photoEnhance"].tap()
         let moveToCrop = app.buttons["photoCropAfterStraighten"]
         XCTAssertTrue(moveToCrop.waitForExistence(timeout: 5))
+        let enhance = app.buttons["photoEnhance"]
+        XCTAssertEqual(moveToCrop.frame.midY, enhance.frame.midY, accuracy: 3)
         moveToCrop.tap()
-        let square = app.buttons["Quadrato"]
+        let square = app.buttons["photoCropSquare"]
         XCTAssertTrue(square.waitForExistence(timeout: 5))
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: square)], timeout: 10)
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)

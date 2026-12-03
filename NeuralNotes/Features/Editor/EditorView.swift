@@ -163,7 +163,7 @@ struct EditorView: View {
             } message: { Text("La pagina verrà rimossa dal quaderno. I file vengono conservati per il recupero.") }
             .fileImporter(isPresented: $importing, allowedContentTypes: importTypes) { result in imported(result) }
             .sheet(item: $panel, onDismiss: finishGlobalSearch) { item in panelSheet(item) }
-            .sheet(item: $photoCrop) { request in photoCropSheet(request) }
+            .fullScreenCover(item: $photoCrop) { request in photoCropSheet(request) }
             .sheet(isPresented: $sharing) { if let shareURL { ShareDocument(url: shareURL) } }
             .sheet(item: $model.lensNoteEditor) { target in LensNoteEditor(model: model, noteID: target.id) }
             .sheet(item: $model.diagramLabelEditor) { target in DiagramLabelEditor(model: model, target: target) }

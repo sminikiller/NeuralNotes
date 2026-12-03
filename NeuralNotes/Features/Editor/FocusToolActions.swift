@@ -32,7 +32,8 @@ struct FocusSelectionActions: View {
             }
             if model.selectionIncludesInk { HandwritingMenu(model: model) }
             Section {
-                Button("Copia o sposta in un’altra pagina", systemImage: "doc.on.doc") { transfer = true }
+                Button("Taglia", systemImage: "scissors") { model.cutSelection() }
+                Button("Copia o sposta in un’altra pagina", systemImage: "doc.badge.arrow.up") { transfer = true }
                 Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") { model.selectionPageDragMode.toggle() }
                 Button("Copia come immagine", systemImage: "photo.on.rectangle") { model.copySelectionImage() }
                 Button("Condividi immagine", systemImage: "square.and.arrow.up") { model.selectionImageShareRequest += 1 }

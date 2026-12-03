@@ -26,7 +26,7 @@ protocol EditorPagePresenter: AnyObject {
 @MainActor @Observable
 final class EditorViewModel {
     let workspace: DocumentWorkspace
-    @ObservationIgnored let canvas = PKCanvasView()
+    @ObservationIgnored private(set) var canvas = PKCanvasView()
     @ObservationIgnored weak var pagePresenter: (any EditorPagePresenter)?
     var pages: [PageSnapshot] = []
     var sections: [NotebookSection] = []
@@ -625,25 +625,10 @@ final class EditorViewModel {
         canvas.delegate = nil
         canvas.drawingGestureRecognizer.isEnabled = false
         UIView.performWithoutAnimation {
-            // An empty value first invalidates PencilKit's old tile contents,
-            // even when both pages have the same size and stroke count.
+            // Reset the current native editing transaction when replacing ink.
             if clearingPresentation { canvas.drawing = PKDrawing() }
             canvas.drawing = PKDrawing(strokes: drawing.strokes)
-            if clearingPresentation {
-                // Force the tiled ink renderer to discard off-screen tiles too.
-                // Preserve the viewport and keep the delegate detached during the reset.
-                let zoom = canvas.zoomScale, offset = canvas.contentOffset
-                let alternate = zoom < canvas.maximumZoomScale
-                    ? min(canvas.maximumZoomScale, zoom * 1.02)
-                    : max(canvas.minimumZoomScale, zoom * 0.98)
-                if alternate != zoom { canvas.setZoomScale(alternate, animated: false) }
-                canvas.setNeedsLayout(); canvas.layoutIfNeeded()
-                if alternate != zoom {
-                    canvas.setZoomScale(zoom, animated: false)
-                    canvas.setContentOffset(offset, animated: false)
-                    canvas.layoutIfNeeded()
-                }
-            }
+            if clearingPresentation { canvas.setNeedsLayout(); canvas.layoutIfNeeded() }
             canvas.setNeedsDisplay()
         }
         canvas.undoManager?.removeAllActions()
@@ -657,6 +642,10 @@ final class EditorViewModel {
         activeLayerID = nil
         lensArea = nil; lensTextSelection = nil; lensPick = nil; lensHighlight = nil
         endTextEdit()
+        if page?.id != current.id, let host = pagePresenter as? CanvasHost, host.canvas === canvas {
+            drawingAssistant?.cancel()
+            canvas = host.replacePageCanvas()
+        }
         replaceInkSession(with: drawing)
         page = current; selectedObjectID = nil; diagramLabelEditor = nil; dirty = recovered; recoveredFromPrevious = recovered
         status = recovered ? "Revisione precedente recuperata — salva" : "Salvato sul dispositivo"

@@ -53,6 +53,8 @@ let package = Package(
                 .process("Assets.xcassets"),
                 .process("Resources/PrivacyInfo.xcprivacy"),
                 .process("Resources/ThirdPartyNotices.txt"),
+                .copy("Resources/presentation-renderer.wasm"),
+                .process("Resources/PresentationRendererNotices.txt"),
                 .process("Resources/Credits.json"),
                 .process("Resources/NeuralNotes.entitlements")
             ]

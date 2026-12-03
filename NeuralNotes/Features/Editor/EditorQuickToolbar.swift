@@ -142,20 +142,20 @@ struct EditorQuickToolbar: View {
                 if hasSelection {
                     Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
                         .accessibilityLabel("Copia selezione")
+                    Button("Taglia", systemImage: "scissors") { model.cutSelection() }
+                        .accessibilityIdentifier("selectionQuickCut")
                 }
                 Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
                 if selectedImage {
-                    Button("Taglia", systemImage: "scissors") { model.cutSelection() }
                     Button("Ritaglia", systemImage: "crop", action: crop)
                     Button("Elimina", systemImage: "trash", role: .destructive) { model.deleteSelectedObject() }
                 }
-                MoveSelectionMenu(model: model).labelStyle(.iconOnly)
+                if hasSelection { MoveSelectionMenu(model: model) }
                 if hasSelection && model.pages.count > 1 {
                     Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") {
                         selectionOpen = false
                         model.selectionPageDragMode.toggle()
                     }
-                    .labelStyle(.iconOnly)
                     .accessibilityIdentifier("selectionPageDrag")
                 }
                 if model.arrangementCount >= 2 { SelectionAlignmentMenu(model: model) }
@@ -169,7 +169,7 @@ struct EditorQuickToolbar: View {
                         Section {
                             if selectedImage {
                                 Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }
-                            } else { SelectionEditButtons(model: model) }
+                            } else { SelectionEditButtons(model: model, includesCut: false) }
                             if model.selectedIDs.count == 1, model.selectedShapes.isEmpty, model.selectedConnector == nil {
                                 Button("Modifica oggetto", systemImage: "pencil") { model.editSelection() }
                             }
@@ -226,9 +226,12 @@ struct EditorQuickToolbar: View {
 
 struct SelectionEditButtons: View {
     let model: EditorViewModel
+    var includesCut = true
     var body: some View {
         Group {
-            Button("Taglia", systemImage: "scissors") { model.cutSelection() }.accessibilityLabel("Taglia selezione")
+            if includesCut {
+                Button("Taglia", systemImage: "scissors") { model.cutSelection() }.accessibilityLabel("Taglia selezione")
+            }
             Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }.accessibilityLabel("Duplica selezione")
             Button("Elimina", systemImage: "trash", role: .destructive) { model.deleteSelectedObject() }.accessibilityLabel("Elimina selezione")
         }

@@ -20,7 +20,7 @@ final class CanvasHost: UIView {
     let searchHighlight = SearchHighlightOverlay()
     let lensNotes = LensNotesOverlay()
     let lensBar = LensSelectionBar()
-    let canvas: PKCanvasView
+    private(set) var canvas: PKCanvasView
     private var lastSize = CGSize.zero
     private(set) var fitsPageWidth = false
     private(set) var viewportAnimationActive = false
@@ -78,6 +78,36 @@ final class CanvasHost: UIView {
         let preview = DiagramDragPreview(host: self); diagramPreview = preview; addSubview(preview)
     }
     required init?(coder: NSCoder) { return nil }
+
+    /// Keep the host and viewport, but give each active page independent
+    /// PencilKit tiles. Clearing a PKDrawing does not discard all native tiles.
+    func replacePageCanvas() -> PKCanvasView {
+        let previous = canvas
+        let delegate = previous.delegate
+        previous.delegate = nil
+        previous.removeFromSuperview()
+        viewportAnimationGeneration += 1
+        viewportAnimationActive = false
+
+        let fresh = PKCanvasView(frame: bounds)
+        fresh.backgroundColor = .clear
+        fresh.isOpaque = false
+        fresh.alwaysBounceVertical = true
+        fresh.accessibilityIdentifier = previous.accessibilityIdentifier
+        fresh.maximumZoomScale = previous.maximumZoomScale
+        fresh.minimumZoomScale = previous.minimumZoomScale
+        fresh.contentSize = previous.contentSize
+        fresh.contentInset = previous.contentInset
+        fresh.setZoomScale(previous.zoomScale, animated: false)
+        fresh.setContentOffset(previous.contentOffset, animated: false)
+        PaperInk.configure(fresh)
+        canvas = fresh
+        insertSubview(fresh, belowSubview: emptyInkCover)
+        interaction?.attach(to: fresh)
+        drawingAssistant?.attach(to: fresh)
+        fresh.delegate = delegate
+        return fresh
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

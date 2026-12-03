@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import PDFKit
+import WebKit
 import PencilKit
 import NeuralNotesCore
 @testable import NeuralNotes
@@ -44,28 +45,57 @@ final class PDFStudySnippetTests: XCTestCase {
         let bounded = try XCTUnwrap(UIImage(data: large)?.cgImage)
         XCTAssertLessThanOrEqual(bounded.width, 2048); XCTAssertLessThanOrEqual(bounded.height, 2048)
     }
-    func testPowerPointStudyCopyKeepsSlideSizeAndMediaWhileHidingCommentsAndEntranceObjects() throws {
-        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pptx")
-        let fixture = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAIAGKTgV3uaZDUSwAAAFkAAAAUAAAAcHB0L3ByZXNlbnRhdGlvbi54bWyzKbAqKEotTs0rSSzJzM9TqMjNySu2KrBVKi3KsyrOyUxJVbKzKQCyUoKrFJIrbJUsDU1MDAwMlBSSK22VzCxMLUAcfTsbfVSD7ABQSwMEFAAAAAgAYpOBXbEHFeefAAAAGgEAABUAAABwcHQvc2xpZGVzL3NsaWRlMS54bWx9kDsKwzAMhq8ifAFP7RBsQ+lYKB1yAWOLIOo4wnIfx2/qNH0sXSQh6f/0MNxJinAfU5aOrbqUPCcoonJmLnFfEJfoacPxeipA0aqN0s74rr6UflHG4m/KHRBZgCehSlM2em5zRq8MpvCL2v5B7ZjRF4EpQ0gUzh9Yw+jvFSuNlIfG7jNwQcG6T17EKsy1rAcNFYTfc3Xrbn7V6/YS9wBQSwMEFAAAAAgAYpOBXb9OKY9rAAAAwwAAACAAAABwcHQvc2xpZGVzL19yZWxzL3NsaWRlMS54bWwucmVsc7MJSs1JLMnMzyvOyCwotrNB5ip4ptgqFXmmGCophFQWpNoqlRblWeWnpWUmp+on5+fmpuaVFAOlEovSU0tslfT04IIwhqFeRW6Okj52U42wmJqZm5ieimJkbmpKZiJE3FCvIC8dZJo+qpsBUEsDBBQAAAAIAGKTgV2rF8M3FwAAABUAAAAUAAAAcHB0L21lZGlhL2ltYWdlMS5wbmcrzUvOSMxLT01RyMxNTE9VSKosSS0GAFBLAQIUABQAAAAIAGKTgV3uaZDUSwAAAFkAAAAUAAAAAAAAAAAAAACAAQAAAABwcHQvcHJlc2VudGF0aW9uLnhtbFBLAQIUABQAAAAIAGKTgV2xBxXnnwAAABoBAAAVAAAAAAAAAAAAAACAAX0AAABwcHQvc2xpZGVzL3NsaWRlMS54bWxQSwECFAAUAAAACABik4Fdv04pj2sAAADDAAAAIAAAAAAAAAAAAAAAgAFPAQAAcHB0L3NsaWRlcy9fcmVscy9zbGlkZTEueG1sLnJlbHNQSwECFAAUAAAACABik4FdqxfDNxcAAAAVAAAAFAAAAAAAAAAAAAAAgAH4AQAAcHB0L21lZGlhL2ltYWdlMS5wbmdQSwUGAAAAAAQABAAVAQAAQQIAAAAA"))
-        try fixture.write(to: source)
-        defer { try? FileManager.default.removeItem(at: source) }
-        let opening = try XCTUnwrap(StaticPresentation.prepare(source, showAnimatedObjects: false))
-        let all = try XCTUnwrap(StaticPresentation.prepare(source, showAnimatedObjects: true))
-        defer {
-            try? FileManager.default.removeItem(at: opening.url)
-            try? FileManager.default.removeItem(at: all.url)
+    @MainActor func testPowerPointRendererKeepsContentAndColorsOnEachOriginalSlide() async throws {
+        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let file = project.appendingPathComponent("Tests/Fixtures/SlideStudy/SlideIsolation.pptx")
+        let finished = expectation(description: "DeckCraft returned the local PDF")
+        var conversion: Result<URL, Error>?
+        let coordinator = SlideDocumentRenderer.Coordinator(source: file, showAnimatedObjects: false) {
+            conversion = $0; finished.fulfill()
         }
-        let result = try Data(contentsOf: opening.url)
-        let full = try Data(contentsOf: all.url)
-        XCTAssertEqual(opening.paperSize, CGSize(width: 960, height: 720))
-        XCTAssertNotNil(result.range(of: Data("Keeps position".utf8)))
-        XCTAssertNil(result.range(of: Data("Appears on click".utf8)))
-        XCTAssertNotNil(full.range(of: Data("Appears on click".utf8)))
-        XCTAssertNil(full.range(of: Data("<p:timing".utf8)))
-        XCTAssertNil(full.range(of: Data("urn:office/comments".utf8)))
-        XCTAssertNotNil(full.range(of: Data("urn:office/image".utf8)))
-        XCTAssertNotNil(full.range(of: Data("ppt/media/image1.png".utf8)))
-        XCTAssertEqual(try Data(contentsOf: source), fixture)
+        let reader = SlideDocumentRenderer.makeWebView(coordinator: coordinator)
+        defer { reader.stopLoading(); coordinator.cancel() }
+        await fulfillment(of: [finished], timeout: 45)
+        let url = try XCTUnwrap(conversion).get()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(document.pageCount, 13)
+        let opening = try XCTUnwrap(document.page(at: 0))
+        let second = try XCTUnwrap(document.page(at: 1))
+        let blank = try XCTUnwrap(document.page(at: 2))
+        let last = try XCTUnwrap(document.page(at: 12))
+        XCTAssertEqual(opening.bounds(for: .mediaBox).size, CGSize(width: 720, height: 540))
+        XCTAssertTrue(opening.string?.contains("Prima slide") == true)
+        XCTAssertFalse(opening.string?.contains("Seconda slide") == true)
+        XCTAssertFalse(opening.string?.contains("Commento da non visualizzare") == true)
+        XCTAssertTrue(opening.annotations.isEmpty)
+        XCTAssertTrue(second.string?.contains("Seconda slide") == true)
+        XCTAssertFalse(second.string?.contains("Prima slide") == true)
+        XCTAssertTrue(blank.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        XCTAssertTrue(last.string?.contains("Tredicesima slide") == true)
+        let red = try slidePixel(opening, at: CGPoint(x: 500, y: 337))
+        let green = try slidePixel(second, at: CGPoint(x: 500, y: 337))
+        let empty = try slidePixel(blank, at: CGPoint(x: 500, y: 337))
+        let blue = try slidePixel(last, at: CGPoint(x: 500, y: 337))
+        XCTAssertGreaterThan(red[0], 160); XCTAssertLessThan(red[1], 70)
+        XCTAssertGreaterThan(green[1], 110); XCTAssertLessThan(green[0], 90)
+        XCTAssertTrue(empty.prefix(3).allSatisfy { $0 > 240 })
+        XCTAssertGreaterThan(blue[2], 160); XCTAssertLessThan(blue[0], 80)
+    }
+
+    private func slidePixel(_ page: PDFPage, at point: CGPoint) throws -> [UInt8] {
+        let ref = try XCTUnwrap(page.pageRef)
+        var bytes = [UInt8](repeating: 0, count: 4)
+        bytes.withUnsafeMutableBytes { pixels in
+            guard let context = CGContext(data: pixels.baseAddress, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return }
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            context.translateBy(x: -point.x, y: -point.y)
+            context.drawPDFPage(ref)
+        }
+        return bytes
     }
 
     @MainActor func testSidePDFResumesOnSavedPageUsingANewController() throws {

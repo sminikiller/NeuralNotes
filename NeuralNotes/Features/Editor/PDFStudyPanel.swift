@@ -1,8 +1,6 @@
 import SwiftUI
 import PDFKit
 import QuickLook
-import WebKit
-import CryptoKit
 import Observation
 import PencilKit
 import UniformTypeIdentifiers
@@ -242,11 +240,12 @@ struct PDFStudyPanel: View {
                     Button("Annulla") { clipping = false; conceptMode = false }
                 }.padding(8)
             }
-            HStack(spacing: 0) {
-                documentView.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showingSlides, slidePDF != nil, controller.pageCount > 1 { slideScrubber }
-            }
-            if showingSlides, slidePDF != nil, controller.pageCount > 0 { slideCount }
+            documentView.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .trailing) {
+                    if showingSlides, slidePDF != nil, controller.pageCount > 1, !clipping, !conceptMode {
+                        slideScrubber
+                    }
+                }
             if controller.hasSelection { selectionCommands }
             if inserting { ProgressView("Inserimento ritaglio…").font(.caption).padding(6) }
         }
@@ -293,7 +292,14 @@ struct PDFStudyPanel: View {
                 }.disabled(controller.outline.isEmpty)
                 Button("Adatta alla larghezza", systemImage: "arrow.left.and.right") { controller.view?.autoScales = true }
                 if externalURL?.pathExtension.lowercased() == "pptx" {
-                    Toggle("Mostra anche gli elementi animati", isOn: $showAnimatedObjects)
+                    if controller.pageCount > 0 {
+                        Text("Slide \(controller.currentIndex + 1) di \(controller.pageCount)")
+                        Button("Slide precedente", systemImage: "chevron.up") { controller.go(to: controller.currentIndex - 1) }
+                            .disabled(controller.currentIndex == 0)
+                        Button("Slide successiva", systemImage: "chevron.down") { controller.go(to: controller.currentIndex + 1) }
+                            .disabled(controller.currentIndex + 1 == controller.pageCount)
+                    }
+                    Toggle("Mostra gli elementi delle animazioni", isOn: $showAnimatedObjects)
                         .onChange(of: showAnimatedObjects) { _, _ in
                             guard let url = externalURL else { return }
                             controller.capturePosition()
@@ -309,46 +315,50 @@ struct PDFStudyPanel: View {
                 .accessibilityLabel("Chiudi pannello").accessibilityIdentifier("closeStudyInspector")
         }.buttonStyle(.plain).foregroundStyle(Brand.accent).padding(.horizontal, 8)
     }
-    private var slideCount: some View {
-        HStack {
-            Button("Slide precedente", systemImage: "chevron.up") { controller.go(to: controller.currentIndex - 1) }
-                .disabled(controller.currentIndex == 0)
-            Text("Slide \((scrubSlide ?? controller.currentIndex) + 1) di \(controller.pageCount)")
-                .font(.caption.monospacedDigit()).frame(maxWidth: .infinity)
-                .accessibilityIdentifier("studySlideCount")
-            Button("Slide successiva", systemImage: "chevron.down") { controller.go(to: controller.currentIndex + 1) }
-                .disabled(controller.currentIndex + 1 == controller.pageCount)
-        }.labelStyle(.iconOnly).buttonStyle(.plain)
-            .padding(.horizontal, 14).frame(height: 40).background(.bar)
-    }
     private var slideScrubber: some View {
         GeometryReader { geometry in
-            let end = max(1, controller.pageCount - 1)
-            let span = max(1, geometry.size.height - 24)
+            let last = max(1, controller.pageCount - 1)
+            let travel = max(1, geometry.size.height - 44)
             let current = scrubSlide ?? controller.currentIndex
-            let y = 12 + span * CGFloat(current) / CGFloat(end)
-            ZStack(alignment: .top) {
-                Capsule().fill(.secondary.opacity(0.35)).frame(width: 3, height: span).offset(y: 12)
-                Capsule().fill(Brand.accent).frame(width: 8, height: 24).position(x: geometry.size.width / 2, y: y)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            let y = 22 + travel * CGFloat(current) / CGFloat(last)
+
+            Capsule().fill(Brand.accent)
+                .frame(width: scrubSlide == nil ? 4 : 7, height: scrubSlide == nil ? 24 : 34)
+                .padding(2).background(.thinMaterial, in: Capsule())
+                .frame(width: 32, height: 44, alignment: .trailing)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged {
-                    let fraction = min(1, max(0, ($0.location.y - 12) / span))
-                    scrubSlide = Int((fraction * CGFloat(end)).rounded())
-                }.onEnded { _ in
-                    if let scrubSlide { controller.go(to: scrubSlide) }
-                    scrubSlide = nil
-                })
-        }.frame(width: 28).background(.bar)
-            .accessibilityElement(children: .ignore).accessibilityLabel("Scorri le slide")
-            .accessibilityValue("\(controller.currentIndex + 1) di \(controller.pageCount)")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: controller.go(to: controller.currentIndex + 1)
-                case .decrement: controller.go(to: controller.currentIndex - 1)
-                @unknown default: break
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("studySlideScrubber"))
+                    .onChanged { slide in
+                        let start = CGFloat(controller.currentIndex) / CGFloat(last)
+                        let fraction = min(1, max(0, start + slide.translation.height / travel))
+                        scrubSlide = Int((fraction * CGFloat(last)).rounded())
+                    }.onEnded { _ in
+                        if let scrubSlide { controller.go(to: scrubSlide) }
+                        scrubSlide = nil
+                    })
+                .accessibilityLabel("Scorri le slide")
+                .accessibilityIdentifier("studySlideScrubber")
+                .accessibilityValue("\(controller.currentIndex + 1) di \(controller.pageCount)")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: controller.go(to: controller.currentIndex + 1)
+                    case .decrement: controller.go(to: controller.currentIndex - 1)
+                    @unknown default: break
+                    }
                 }
-            }
+                .overlay(alignment: .trailing) {
+                    if let scrubSlide {
+                        Text("\(scrubSlide + 1) / \(controller.pageCount)")
+                            .font(.caption.monospacedDigit().weight(.medium)).fixedSize()
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .offset(x: -32).accessibilityHidden(true).allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeOut(duration: 0.12), value: scrubSlide != nil)
+                .position(x: geometry.size.width / 2, y: y)
+        }.coordinateSpace(name: "studySlideScrubber")
+            .frame(width: 32).padding(.trailing, 4)
     }
     private var selectionCommands: some View {
         HStack {
@@ -382,11 +392,13 @@ struct PDFStudyPanel: View {
             if slideFallback {
                 PresentationReader(url: externalURL).id(externalURL)
             } else {
-                SlidePrintReader(url: externalURL, showAnimatedObjects: showAnimatedObjects) { result in
+                SlideDocumentRenderer(source: externalURL, showAnimatedObjects: showAnimatedObjects) { result in
                     guard self.externalURL == externalURL else { return }
                     switch result {
                     case .success(let file): slidePDF = file
-                    case .failure: slideFallback = true; error = "iPadOS non riesce a preparare questa presentazione per lo studio. È disponibile l’anteprima originale."
+                    case .failure(let reason):
+                        slideFallback = true
+                        error = reason.localizedDescription + " È disponibile l’anteprima originale."
                     }
                 }.opacity(0.01).accessibilityHidden(true)
                     .overlay { ProgressView("Preparo le slide…").controlSize(.small) }
@@ -485,7 +497,7 @@ struct PDFStudyPanel: View {
         releaseReference(); externalURL = url; scoped = access
         if let document { controller.preparedExternal = (url, document) }
         if slides {
-            if let cached = SlidePrintReader.cachedFile(for: url, showAnimatedObjects: showAnimatedObjects), FileManager.default.fileExists(atPath: cached.path),
+            if let cached = SlideDocumentRenderer.cachedFile(for: url, showAnimatedObjects: showAnimatedObjects), FileManager.default.fileExists(atPath: cached.path),
                let pdf = PDFDocument(url: cached), pdf.pageCount > 0 {
                 slidePDF = cached; controller.preparedExternal = (cached, pdf)
             }
@@ -496,7 +508,7 @@ struct PDFStudyPanel: View {
     }
     private func releaseReference() {
         if scoped { externalURL?.stopAccessingSecurityScopedResource() }
-        slidePDF = nil; slideFallback = false
+        slidePDF = nil; slideFallback = false; scrubSlide = nil
         scoped = false; externalURL = nil; controller.preparedExternal = nil
     }
     private func mark(_ kind: PDFMarkupKind) {
@@ -542,105 +554,4 @@ private struct PresentationReader: UIViewControllerRepresentable {
         return controller
     }
     func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
-}
-
-/// Use the local Office print representation so PDFKit can address pages, text and crop coordinates.
-@MainActor
-private struct SlidePrintReader: UIViewRepresentable {
-    let url: URL
-    let showAnimatedObjects: Bool
-    let finish: (Result<URL, Error>) -> Void
-    static func cachedFile(for url: URL, showAnimatedObjects: Bool) -> URL? {
-        guard let metadata = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-              let date = metadata.contentModificationDate, let size = metadata.fileSize else { return nil }
-        let key = "static-study-v2|" + url.absoluteString + "|" + String(date.timeIntervalSince1970) + "|" + String(size) + "|" + String(showAnimatedObjects)
-        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return FileManager.default.temporaryDirectory.appendingPathComponent("slides-" + digest + ".pdf")
-    }
-    func makeCoordinator() -> Coordinator { Coordinator(url: url, showAnimatedObjects: showAnimatedObjects, finish: finish) }
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        context.coordinator.load(into: view)
-        return view
-    }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        coordinator.cancel(); view.navigationDelegate = nil; view.stopLoading()
-    }
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let url: URL
-        let showAnimatedObjects: Bool
-        let finish: (Result<URL, Error>) -> Void
-        private var task: Task<Void, Never>?
-        private var temporaryCopy: StaticPresentation.Result?
-        init(url: URL, showAnimatedObjects: Bool, finish: @escaping (Result<URL, Error>) -> Void) {
-            self.url = url; self.showAnimatedObjects = showAnimatedObjects; self.finish = finish
-        }
-        func load(into webView: WKWebView) {
-            task = Task {
-                let source = url, allObjects = showAnimatedObjects
-                let worker = Task.detached(priority: .userInitiated) {
-                    try? StaticPresentation.prepare(source, showAnimatedObjects: allObjects)
-                }
-                let copy = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-                guard !Task.isCancelled else {
-                    if let copy { try? FileManager.default.removeItem(at: copy.url) }
-                    return
-                }
-                temporaryCopy = copy
-                let input = copy?.url ?? source
-                webView.loadFileURL(input, allowingReadAccessTo: input)
-            }
-        }
-        func cancel() {
-            task?.cancel()
-            if let temporaryCopy { try? FileManager.default.removeItem(at: temporaryCopy.url) }
-            temporaryCopy = nil
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(action.request.url == (temporaryCopy?.url ?? url) ? .allow : .cancel)
-        }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(.failure(error)) }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(.failure(PDFImportFailure.unreadable)) }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            task?.cancel()
-            task = Task { @MainActor in
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                webView.layoutIfNeeded()
-                let renderer = SlidePageRenderer(size: temporaryCopy?.paperSize ?? CGSize(width: 960, height: 540))
-                renderer.addPrintFormatter(webView.viewPrintFormatter(), startingAtPageAt: 0)
-                let count = renderer.numberOfPages
-                guard count > 0 else { finish(.failure(PDFImportFailure.unreadable)); return }
-                let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
-                do {
-                    try UIGraphicsPDFRenderer(bounds: renderer.paperRect).writePDF(to: file) { context in
-                        renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
-                        for index in 0..<count {
-                            context.beginPage()
-                            renderer.drawPage(at: index, in: renderer.paperRect)
-                        }
-                    }
-                    guard PDFDocument(url: file)?.pageCount == count else { throw PDFImportFailure.unreadable }
-                    if let cached = SlidePrintReader.cachedFile(for: url, showAnimatedObjects: showAnimatedObjects) {
-                        let manager = FileManager.default
-                        if manager.fileExists(atPath: cached.path) { _ = try manager.replaceItemAt(cached, withItemAt: file) }
-                        else { try manager.moveItem(at: file, to: cached) }
-                        finish(.success(cached))
-                    } else { finish(.success(file)) }
-                } catch { try? FileManager.default.removeItem(at: file); finish(.failure(error)) }
-            }
-        }
-    }
-    private final class SlidePageRenderer: UIPrintPageRenderer {
-        let size: CGSize
-        init(size: CGSize) { self.size = size; super.init() }
-        override var paperRect: CGRect { CGRect(origin: .zero, size: size) }
-        override var printableRect: CGRect { paperRect }
-    }
 }
