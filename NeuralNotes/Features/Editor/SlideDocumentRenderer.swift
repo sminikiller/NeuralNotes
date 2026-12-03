@@ -145,6 +145,7 @@ struct SlideDocumentRenderer: UIViewRepresentable {
             guard withExtendedLifetime(parts, { document.write(to: temporary) }) else { throw RenderFailure.conversion }
             guard PDFDocument(url: temporary)?.pageCount == slides else { throw RenderFailure.conversion }
             if let cached = SlideDocumentRenderer.cachedFile(for: source, showAnimatedObjects: showAnimatedObjects) {
+                let manager = FileManager.default
                 do { try manager.moveItem(at: temporary, to: cached) }
                 catch where manager.fileExists(atPath: cached.path) { /* Another reader prepared it. */ }
                 return cached

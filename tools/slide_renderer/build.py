@@ -114,6 +114,11 @@ dependencies = [
     lock.write_bytes(original_lock.replace(boundary, bridge_lock + boundary, 1))
     env = dict(os.environ, NN_SLIDE_FONTS=str(fonts), CARGO_PROFILE_RELEASE_LTO="false",
                CARGO_PROFILE_RELEASE_STRIP="true", CARGO_NET_GIT_FETCH_WITH_CLI="true")
+    cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([
+        f"--remap-path-prefix={cargo_home}=/cargo",
+        f"--remap-path-prefix={work}=/renderer",
+    ])
     subprocess.run(["cargo", "+1.95.0", "build", "--locked", "--release", "--target",
                     "wasm32-unknown-unknown", "-p", "neuralnotes-slide-bridge"], cwd=upstream, env=env, check=True)
     raw = upstream / "target/wasm32-unknown-unknown/release/neuralnotes_slide_bridge.wasm"
