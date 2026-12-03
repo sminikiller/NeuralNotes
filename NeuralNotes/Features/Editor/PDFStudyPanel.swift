@@ -254,8 +254,8 @@ final class StudySlideScrollPosition {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             sampleScheduled = false
-            let progress = scrollView.flatMap { view in
-                verticalRange(in: view).map { range in
+            let progress = self.scrollView.flatMap { view in
+                self.verticalRange(in: view).map { range in
                     let fraction = (view.contentOffset.y - range.lowerBound) / (range.upperBound - range.lowerBound)
                     return min(1, max(0, fraction))
                 }
