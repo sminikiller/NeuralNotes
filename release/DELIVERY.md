@@ -2,14 +2,16 @@
 
 ## Stato
 
-Preparazione avviata il 25 ottobre 2026. Versione di collaudo 0.24.1/build 52; l’archivio Store usa 1.0.0 e un numero di build CI distinto. Il vecchio ZIP 0.24.0 resta intatto. Il 26 ottobre 2026 la beta interna 1.0.0 (build 120), senza iCloud, è stata firmata e caricata su TestFlight dal workflow GitHub e installata sull'iPad: vedi [TESTFLIGHT_SENZA_MAC.md](TESTFLIGHT_SENZA_MAC.md). Non esistono ancora una pubblicazione sull'App Store o un backend pubblico verificato.
+La beta interna **1.0.0 (249)** è valida e attiva nel gruppo `io`. Usa il Bundle ID `com.lorenzominichilli.neuralnotes`, SDK iOS 27.0 e il profilo con CloudKit Production. L’accesso Apple è incluso nell’app firmata. Sorgenti verificati `d1d8dc24b5690c6586e0bc74b4e001c6a8faced3`. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/47162058867) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) · [Schema iCloud](CLOUDKIT_SCHEMA.md).
+
+La scheda italiana per App Store, le note per App Review, l’assistenza e la bozza privacy sono pronte nel repository. La configurazione `NN_PRODUCTION_CONFIG` è ancora assente su GitHub. Devono essere verificati gli URL pubblici, il recapito per privacy e assistenza, il gateway gestito e le prove fisiche di accettazione. La pubblicazione su App Store resta da inviare. [Scheda e screenshot](APP_STORE_IT.md) · [Assistenza](../SUPPORT.md) · [Privacy](PRIVACY_AND_SUPPORT.md).
 
 ## 1. Verificare SDK e archivio
 
-Il workflow esistente `verify.yml` ha lo scope `delivery`: runner macOS 26, Xcode 26.6, Core, test nativi/UI, aggiornamento del contenitore, backend locale reale, pacchetto Playground Release e avvio, quindi archivio Release per dispositivo. Il normale scope precedente mantiene il compilatore 16.4 per confronto.
+Il workflow `verify.yml` ha lo scope `delivery` per test Core, nativi, UI, aggiornamento, backend locale, pacchetto Playgrounds Release e archivio per dispositivo. I job principali dell’app e della distribuzione usano Xcode 27. La compilazione di Playgrounds in questa corsia usa Xcode 26.6.
 
 ```powershell
-gh workflow run verify.yml --ref codex/photo-perspective-sync-center -f scope=delivery -f delivery_upload=false
+gh workflow run verify.yml --ref codex/library-appearance-apple -f scope=delivery -f delivery_upload=false
 ```
 
 Il job distribution salva versione, Bundle ID, SDK, sistema minimo e presenza della firma in `archive-proof.json`. **Un archivio senza firma non è un IPA distribuibile e non è un upload.** Certificati/chiavi/profili non sono salvati negli artefatti. Gli ZIP restano sorgenti per Playgrounds.
@@ -39,9 +41,9 @@ Gli host sopra sono segnaposto, non servizi creati. Lo script verifica gateway e
 
 ## 4. Firma e App Store Connect
 
-**Beta interna prima del collaudo:** lo scope `testflight` firma e carica su TestFlight un commit già verificato, senza iCloud e senza le condizioni di produzione del punto 5. Serve perché il collaudo fisico si fa proprio con quella build. Passaggi da Windows e browser, senza Mac: [TESTFLIGHT_SENZA_MAC.md](TESTFLIGHT_SENZA_MAC.md). La pubblicazione sull'App Store resta il percorso completo qui sotto.
+**Beta interna prima del collaudo.** Lo scope `testflight` firma e carica un commit già verificato. La 249 usa `testflight_icloud=true`. Passaggi da Windows e browser in [TestFlight senza Mac](TESTFLIGHT_SENZA_MAC.md).
 
-Nel team Apple `64R668842U` registrare/verificare l’App ID esplicito `com.lorenzominichilli.neuralnotes`, il container `iCloud.com.lorenzominichilli.neuralnotes` e la scheda app. `com.neuralnotes.NeuralNotes` non è disponibile su Apple: gli identificativi seguono quello registrato dal team. Abilitare CloudKit e distribuire lo schema nel suo ambiente Production dopo il collaudo. Non presumere che siano già registrati perché compaiono nel progetto.
+Il team Apple `64R668842U` ha già registrato l’App ID `com.lorenzominichilli.neuralnotes` e il container `iCloud.com.lorenzominichilli.neuralnotes`. Lo schema CloudKit è distribuito in Production. Resta la prova di sincronizzazione tra due iPad con lo stesso account, incluse riapertura di un quaderno e gestione di un conflitto. [Evidenza e istruzioni CloudKit](CLOUDKIT_SCHEMA.md).
 
 La tabella esatta dei record/campi e il percorso Development → Production sono in `CLOUDKIT_SCHEMA.md`.
 
@@ -57,11 +59,19 @@ Il percorso CI usa un certificato **Apple Distribution con chiave privata**, un 
 
 ## 5. Accettazione e upload TestFlight
 
-Compilare una copia di `production.example.json` **solo con risultati reali** e salvarla come repository variable `NN_PRODUCTION_CONFIG`. Contiene URL pubblici, contatto operatore e attestazioni, nessuna chiave. `acceptance_source_sha` deve essere l’esatto commit da distribuire. Le prove fisiche non sono sostituite dai test UI del simulatore.
+Compilare una copia di [production.example.json](production.example.json) con risultati reali e salvarla come repository variable `NN_PRODUCTION_CONFIG` dopo il preflight. Contiene URL pubblici, contatto operatore e attestazioni. I segreti restano nel gestore del servizio. `acceptance_source_sha` deve essere il commit esatto da distribuire.
+
+| Area | Stato della candidata 249 |
+| --- | --- |
+| Firma e SDK | Archivio firmato, iOS SDK 27 e upload confermato per la beta |
+| CloudKit | Schema Production e firma verificati. Rimane il flusso su due iPad fisici |
+| App e quaderni | Test Core, 300 test nativi, un test UI, Release e ZIP riusciti. Rimangono aggiornamento dei quaderni reali, registrazione lunga, standby, fotocamera e Pencil |
+| Privacy e assistenza | Testi predisposti. Serve finalizzare URL pubblici e contatto privato |
+| Gateway gestito | Rimangono URL HTTPS con `/ready`, provider AI live, SMTP, prova con due account e cancellazione |
 
 ```powershell
 python tools/release_readiness.py --production --online --report .verification/production-readiness.json
-gh workflow run verify.yml --ref codex/photo-perspective-sync-center -f scope=delivery -f delivery_upload=true
+gh workflow run verify.yml --ref codex/library-appearance-apple -f scope=delivery -f delivery_upload=true
 ```
 
 Il primo comando legge `NN_PRODUCTION_CONFIG` dall’ambiente del processo; GitHub la passa automaticamente al job. In assenza di dati o accettazioni il job si ferma prima di accedere ai segreti di firma. Non spuntare prove non eseguite per aggirarlo.

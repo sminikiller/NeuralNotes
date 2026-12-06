@@ -1,6 +1,27 @@
 # NeuralNotes — Guida completa e beta TestFlight
 
-La cartella di lavoro corrente è `AppAppunti`. Il ramo aggiornato e predefinito su GitHub è **`codex/photo-perspective-sync-center`**. Le precedenti cartelle e i worktree delle fasi 0.29–0.31 erano copie di sviluppo superate; non usarle come sorgente della versione corrente.
+NeuralNotes è un quaderno digitale per iPadOS 17 o successivo. Permette di scrivere con Apple Pencil, leggere documenti a fianco del foglio, registrare lezioni e organizzare il ripasso. I sorgenti della beta attuale sono sul ramo [`codex/library-appearance-apple`](https://github.com/sminikiller/NeuralNotes/tree/codex/library-appearance-apple).
+
+## Beta TestFlight
+
+La build firmata **1.0.0 (249)** è disponibile dal **3 dicembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. L’app distribuita usa il numero di build TestFlight. Il progetto e lo ZIP Swift Playgrounds usano la versione **0.33.2**. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/47162058867) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816).
+
+La 249 unifica il cursore verticale di PowerPoint. Il cursore segue lo scorrimento delle slide e, quando viene trascinato, mostra la posizione e muove il documento in tempo reale. Sono passati **300 test nativi**, il test UI del pannello PDF, Core, Release e la compilazione dello ZIP Swift Playgrounds. Sorgenti della build `d1d8dc24b5690c6586e0bc74b4e001c6a8faced3`. [Verifiche](https://github.com/sminikiller/NeuralNotes/actions/runs/47153537775) · [Collaudo sull’iPad](docs/DELIVERY_TESTFLIGHT_GUIDA.md).
+
+## Funzioni disponibili
+
+| Area | Cosa puoi fare |
+| --- | --- |
+| Libreria e quaderni | Organizza per cartelle, cerca, usa preferiti e recenti e recupera dal cestino. Modifica copertina, simbolo, colore e carta anche dopo la creazione. Apri più quaderni e ritrova l’ultima pagina. |
+| Scrittura e disegno | Usa Apple Pencil, penne e preset, evidenzia a mano o per parole riconosciute, cancella singoli tratti o oggetti e usa lo scarabocchio. Tieni la punta ferma per riconoscere linee e forme. Usa righello, goniometro, squadre, guide e livelli. |
+| Testo e selezione | Scrivi con tastiera o Scribble. Formatta con stili, apice, pedice ed elenchi. Ridimensiona, ruota, copia, taglia, duplica o trasferisci tratti, testo, immagini e oggetti. Usa Annulla e Ripristina dalla barra rapida. |
+| PDF e PowerPoint | Importa PDF annotabili o affianca PDF e presentazioni agli appunti. Cerca il testo disponibile e riprendi dall’ultima pagina o slide. Seleziona un’area da inserire come immagine. Le slide PowerPoint supportate vengono preparate localmente per la lettura. |
+| Foto e scansioni | Scatta o importa, rileva i bordi, raddrizza con quattro maniglie, ruota, migliora e ritaglia nello stesso pannello. Riapri e modifica la foto nella pagina conservando l’originale. |
+| Studio e ricerca | Crea mappe con collegamenti, schemi, elenchi, post-it e capitoli. Copri e scopri risposte con lo scotch. Cerca negli appunti, nei PDF, nell’OCR e nelle trascrizioni. Ripassa con flashcard e quiz. |
+| Audio | Registra o importa audio da File. Collega i tratti alla registrazione, riproduci, trascrivi, correggi ed esporta testo e audio. La trascrizione sul dispositivo dipende dal supporto della lingua. |
+| Backup e servizi | Esporta PDF o un backup nativo e reimporta una copia. Nella beta firmata puoi accedere con Apple e sincronizzare quaderni chiusi con iCloud. Cartelle e cestino restano locali. La Lente offre funzioni offline e motori online configurabili. L’AI gestita richiede un servizio di produzione verificato. |
+
+[Cronologia delle versioni](#cronologia-delle-versioni) · [Assistenza](SUPPORT.md) · [Preparazione App Store](release/APP_STORE_IT.md) · [Stato della produzione](release/DELIVERY.md).
 
 ## Guida completa
 
@@ -8,22 +29,45 @@ Apri **Libreria → Guida completa** o, nel quaderno, **⋯ → Guida completa**
 
 Cerca una funzione, segui i passaggi e prova l’esercizio su un quaderno di test. **Riprendi il tutorial** riapre l’ultima lezione. Spunta **Esito verificato** dopo aver confrontato il risultato e segna la lezione come completata. Le spunte sono salvate sul dispositivo. [Leggi il manuale](docs/GUIDA_FUNZIONI.md) · [Note di rilascio e prove suggerite](docs/DELIVERY_TESTFLIGHT_GUIDA.md).
 
-## Beta TestFlight
+## Cronologia delle versioni
 
-La build **1.0.0 (217)** è disponibile dal **23 novembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. [Caricamento](https://github.com/sminikiller/NeuralNotes/actions/runs/45249218901) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/45250897079).
+### Build TestFlight della versione sorgente 0.33.2
 
-- Nel quaderno apri il PDF affiancato, cambia pagina e chiudi con **×**. Riapri il lettore per ritrovare lo stesso documento alla pagina lasciata, anche dopo aver riaperto il quaderno.
-- In una casella di testo seleziona alcune parole e prova **Taglia**, **Duplica** ed **Elimina**. Con il lazo trovi i comandi anche per la selezione di tratti e oggetti.
-- Con la penna traccia una linea e tieni ferma la punta. Dopo il riconoscimento muovila avanti o indietro per cambiare la lunghezza mantenendo l’angolo. Prova poi **Annulla** e **Ripristina**.
-- Per confrontare la fluidità, scrivi sopra e accanto a una foto grande, anche con lo zoom attivo. Il salvataggio dei soli tratti conserva lo sfondo già disegnato.
+| Build | Progressi della consegna | Evidenza Apple |
+| --- | --- | --- |
+| 249 | Un cursore verticale per PowerPoint, movimento continuo e numero slide durante il trascinamento. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) |
+| 246 | Conversione locale delle slide con DeckCraft, controllo degli elementi animati, separazione dell’inchiostro tra pagine e preparazione aggiornata dei PDF delle presentazioni. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47103799140) |
+| 243 | Navigazione slide, ritaglio foto dopo il raddrizzamento, mirino sulle maniglie e comandi rapidi per immagine selezionata. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/46757676141) |
+| 240 | Anteprima della selezione di grafia leggibile sulla carta anche in modalità scura durante la trasformazione. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/46086047355) |
+| 238 | Selezioni multiple con due maniglie ai lati e presa separata per ruotare. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/46074184509) |
+| 234 | Lettura di PowerPoint tramite il lettore PDF, ripresa della posizione, operazioni sulla grafia selezionata e accesso Apple separato dal servizio AI. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/46050321099) |
+| 229 | Primo lettore PowerPoint affiancato, maniglie per il testo, comandi contestuali e identità Apple per i servizi. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/45827721383) |
+| 227 | Trascinamento e deposito di selezioni sulle miniature di altre pagine, aggiornamenti ridotti durante lo scorrimento verticale e firma CloudKit. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/45815349138) |
+| 223 | Libreria riorganizzata, modifica di icone, copertina e fogli, selezione mantenuta dopo Incolla e passaggi più stabili tra pagine. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/45458724393) |
+| 217 | Ripresa del PDF affiancato, taglio e duplicazione del testo, retta trattenuta con angolo fisso e meno ridisegni vicino alle immagini. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/45250897079) |
+| 212 | Guida con 84 tutorial cercabili e 122 esercizi interattivi. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/44292223832) |
+| 210 | Editor fino ai bordi e barra delle pagine riposizionata più in basso. | [Consegna 0.33.2](docs/DELIVERY_0_33_2.md) |
 
-La verifica comprende 552 test Core, 295 test nativi, il flusso UI di ritaglio PDF con annulla e ripristina e la build Release. La latenza con Apple Pencil si misura sull’iPad fisico. Questa beta usa il profilo interno senza iCloud nativo. [Verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/45244905139) · [Distribuzione senza Mac](release/TESTFLIGHT_SENZA_MAC.md).
+### Consegne dalla 0.25 alla 0.33.1
 
-[Editor a schermo intero 0.33.2](docs/DELIVERY_0_33_2.md) · [Consegna 0.33.1](docs/DELIVERY_0_33_1.md) · [Consegna 0.33](docs/DELIVERY_0_33.md) · [Consegna 0.32](docs/DELIVERY_0_32.md) · [Piano strumenti](docs/PIANO_STRUMENTI_2026.md).
+| Versione | Funzioni introdotte | Dettagli |
+| --- | --- | --- |
+| 0.33.1 | Toolbar compatta, allineamento di Annulla/Ripristina e REC, accesso più visibile agli strumenti Studio. | [0.33.1](docs/DELIVERY_0_33_1.md) |
+| 0.33 | Mappe e collegamenti, elenchi, scotch, ripasso, post-it e capitoli. | [0.33](docs/DELIVERY_0_33.md) |
+| 0.32 | Anteprime durante lo sfoglio, ritaglio PDF affiancato, resa dei PDF pesanti e preparazione del primo tratto. | [0.32](docs/DELIVERY_0_32.md) |
+| 0.31 | Rifinitura e allineamento della grafia selezionata, con anteprima e Annulla. | [0.31](docs/DELIVERY_0_31.md) |
+| 0.30 | Livelli per pagina, ordine, visibilità, blocco, opacità, unione ed export. | [0.30](docs/DELIVERY_0_30.md) |
+| 0.29 | Formattazione avanzata, palette, evidenziatore rettangolare, finestra di scrittura ingrandita e riproduzione dei tratti. | [0.29](docs/DELIVERY_0_29.md) |
+| 0.28.2 | Cache per le aree visibili dei PDF, scorrimento e disegno indipendenti dallo sfondo. | [0.28.2](docs/DELIVERY_0_28_2.md) |
+| 0.28.1 | Lazo misto, stile completo degli oggetti, righello e squadre, riconoscimento figure, evidenziatore per parole e pagina nuova. | [0.28.1](docs/DELIVERY_0_28_1.md) |
+| 0.28 | Copia e trasferimento tra pagine, PNG trasparente della selezione, gomma oggetti e goniometro. | [0.28](docs/DELIVERY_0_28.md) |
+| 0.27 | Collegamenti tra oggetti, diagrammi e scrittura assistita. | [0.27](docs/DELIVERY_0_27.md) |
+| 0.26 | Aggancio a griglia e oggetti, guide di allineamento e spaziatura. | [0.26](docs/DELIVERY_0_26.md) |
+| 0.25 | Crediti, informazioni, licenze e strumenti per la geometria. | [0.25](docs/DELIVERY_0_25.md) |
 
 ## Note storiche delle versioni precedenti
 
-Le sezioni seguenti descrivono lo stato al momento di ciascuna vecchia consegna. Indicazioni su build non firmate, blocchi CI e verifiche ancora aperte non sostituiscono lo stato corrente riportato sopra.
+Queste note conservano le funzioni e gli esiti al momento di ciascuna consegna. Per lo stato attuale usa la cronologia TestFlight sopra.
 
 ### 0.24.1 — preparazione delivery e TestFlight
 
@@ -38,6 +82,8 @@ Le sezioni seguenti descrivono lo stato al momento di ciascuna vecchia consegna.
 **0.23.0/build 50 — Annulla, account e guida:** ripristino della pagina corrente in memoria senza attendere il disco; sincronizzazione account dei quaderni chiusi con checkpoint, ripresa e conflitti; 45 tutorial ricercabili con progressi salvati. Il controllo automatico trasferisce solo quaderni già associati all’account; il comando esplicito aggiunge quelli nuovi. [Consegna, hash e verifiche](docs/DELIVERY_0_23_0.md), [guida completa](docs/GUIDA_FUNZIONI.md). Backend pubblico, SMTP/provider live e iCloud firmato restano da attivare: il codice predisposto e i test locali non sono un servizio online già pubblicato.
 
 **0.22.0/build 49 — navigazione compatta:** cursore delle pagine con numero ingrandito durante il trascinamento, salto numerico, messaggi temporanei e stato raccolto in un'icona. I quaderni aperti si scelgono dal titolo, senza una riga dedicata alle schede. [Verifica finale Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/40047775770) PASS: 268 Core, 98 FSRS, 93 test nativi, cinque UI, Release e ZIP reale compilato e avviato. Anche [Swift 5.10 / Xcode 15.4](https://github.com/sminikiller/NeuralNotes/actions/runs/40047781343) PASS sulla revisione finale. [Consegna, schermate, esiti completi e limiti](docs/DELIVERY_0_22_0.md).
+
+**0.21.3/build 48:** compatibilità Swift 5.10 per callback audio, selezione PDF e sintesi locale. La verifica del pacchetto con il compilatore precedente è inclusa anche nella consegna successiva. [Compatibilità della 0.22](https://github.com/sminikiller/NeuralNotes/actions/runs/40047781343).
 
 **0.21.2/build 47 — scarabocchio per tratti:** elimina per intero tutti i tratti attraversati, rispettando il percorso effettivo dello scarabocchio e le zone già cancellate. Conservati gomma parziale e Annulla/Ripristina. [Verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/40004819461) PASS: 265 Core, 98 FSRS, 76 test dell'editor, cinque UI, Release e ZIP App Playground. [Consegna e limiti](docs/DELIVERY_0_21_2.md).
 
@@ -88,13 +134,19 @@ Editor SwiftUI/UIKit e PencilKit, libreria SwiftData, PDFKit/Core Graphics, AVFo
 
 **0.14.0/build 25:** eliminazione visibile delle pagine, mini toolbar personalizzabile, popup verso l’interno, stili e colori RTF, forme precise, salti audio ±15 s. Import PDF/foto preparati fuori dal thread UI; PDF esterno affiancato con estratti e ricerca del termine senza import. Compressione PCM → AAC mono 64 kbps dopo la registrazione, transazione riprendibile, limiti di spazio per i backup e comando per le vecchie lezioni. [Comandi, test e pacchetti](docs/DELIVERY_0_14_0.md), [piano AI e dipendenze](docs/AI_FUNCTIONAL_PLAN.md).
 
-**Verifica attuale:** 260 XCTest Core (258 passati, due skip Darwin) e 98 FSRS passati su Swift Linux. Backend invariato: restano i 48 test e l'integrazione account locale della 0.20.2, con trasporto AI simulato. Nuove prove RTF/PDF/Pencil e flusso della Lente predisposte ma non eseguite con Apple. Il blocco di fatturazione GitHub impedisce ancora la build Apple. Nessuna conferma di funzionamento sull’iPad o attivazione AI remota è implicita nel pacchetto.
+**Verifiche di quel periodo:** 260 XCTest Core (258 passati, due skip Darwin) e 98 FSRS passati su Swift Linux. Backend e account verificati in locale con modello simulato. Le build Apple sono riprese nelle consegne successive.
 
-**0.12.2:** correzioni degli errori reali segnalati in `SelectionCommands`, `LibraryView` e `PencilControls`, con riduzione delle espressioni SwiftUI e controllo mirato delle assegnazioni nei `catch`. [Patch e verifica](docs/FIXES_0_12_2.md). Conserva la [correzione CoreGraphics della 0.12.1](docs/FIXES_0_12_1.md). La nuova CI è stata fermata prima dei comandi dal blocco di fatturazione GitHub: la compilazione Apple resta non eseguita, non viene dichiarata una versione finale verificata.
+**0.12.2:** correzioni in `SelectionCommands`, `LibraryView` e `PencilControls`, con espressioni SwiftUI più semplici e controlli mirati nei `catch`. [Correzione 0.12.2](docs/FIXES_0_12_2.md).
+
+**0.12.1:** correzione di compilazione per il tipo CoreGraphics usato nel rendering. [Correzione 0.12.1](docs/FIXES_0_12_1.md).
 
 **Sviluppo successivo alla 0.9.1:** correzioni di testo Pencil, gomma selettiva, foto e import PDF, nuovi strumenti, sezioni/sottosezioni, collegamenti e fonti, statistiche di ripasso, glossario e schede di definizione strutturate. [Avanzamento completo del piano](docs/CLAUDE_PLAN_AUDIT.md), [verifiche e limiti attuali](docs/ROADMAP_VALIDATION.md). La CI Apple più recente non è partita per il blocco di fatturazione GitHub; le ultime schermate non sono ancora compilate con l’SDK Apple. I test locali del Core sono eseguibili anche tramite Docker/Swift ufficiale, senza sostituire le prove UIKit o sull’iPad.
 
-[Anteprima 0.12.0: comandi, pacchetto e conservazione dei quaderni](docs/DELIVERY_0_12_0.md). Aggiunge archivio/cestino delle lezioni, ricerca per nome ed export degli audio originali con trascrizione corretta e timestamp. La Lente si apre anche dal testo selezionato o dalla sottolineatura esplicita, in un popup espandibile. Ricerca web separata, facoltativa, con citazioni cliccabili e inserimento annullabile. [API, login ChatGPT e modello economico](docs/AI_API_AND_LOGIN.md). Restano disponibili le [funzioni della 0.11.0](docs/DELIVERY_0_11_0.md). Le nuove integrazioni Apple richiedono ancora compilazione e prova sul dispositivo.
+**0.12.0:** archivio e cestino delle lezioni, ricerca per nome, export audio e trascrizione con timestamp. Lente sul testo selezionato o sottolineato e ricerca web facoltativa. [Consegna 0.12.0](docs/DELIVERY_0_12_0.md).
+
+**0.11.0:** trasferimento tra pagine, taglio protetto, risultati di ricerca evidenziati sul foglio, laser temporaneo, quiz e modalità esame. [Consegna 0.11.0](docs/DELIVERY_0_11_0.md).
+
+**0.10.0:** pressioni prolungate sugli strumenti, sezioni e sottosezioni, collegamenti in entrata, estratti PDF con fonte, glossario e ripasso. [Consegna 0.10.0](docs/DELIVERY_0_10_0.md).
 
 **Nuove funzioni:** PDF e testo più nitidi allo zoom, backup automatici con versioni, penne/preset e gomma selettiva, selezione trasformabile, testo formattato, scanner, PDF affiancato, ricerca globale e Lente AI. [Funzioni, accesso ai comandi e limiti della 0.9](docs/STUDY_WORKSPACE_0_9.md). iCloud è predisposto con il Team ID fornito; firma e attivazione del contenitore restano da completare. Il backend AI richiede hosting HTTPS e configurazione.
 
@@ -104,11 +156,7 @@ Editor SwiftUI/UIKit e PencilKit, libreria SwiftData, PDFKit/Core Graphics, AVFo
 
 ## Aprire sul solo iPad
 
-1. Conserva il progetto precedente e i suoi dati.
-2. In File decomprimi **NeuralNotes-iPad-0.20.8.zip** in una cartella separata.
-3. Apri **NeuralNotes.swiftpm** in Swift Playground e premi Esegui app.
-4. Sidebar → **Verifica sul dispositivo** → **Esegui controlli sul mio iPad**: controlli temporanei incorporati, distinti dalla suite XCTest.
-5. I comandi recenti e il recupero sono nella [consegna 0.15.0](docs/DELIVERY_0_15_0.md). Restano le prove di [trascrizione lunga](docs/TESTING_0_9_1.md), [studio](docs/STUDY_WORKSPACE_0_9.md), [workspace e forme](docs/TESTING_0_8.md) e [scorrimento](docs/TESTING_0_7.md).
+Per usare NeuralNotes come app, installa la 249 da TestFlight. Per aprire il progetto in Swift Playgrounds, genera lo ZIP con `python tools/package_ipad.py` oppure scarica l’[archivio della verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47153537775). Decomprimi **NeuralNotes-iPad-0.33.2.zip** in una cartella separata e apri **NeuralNotes.swiftpm**.
 
 Il nuovo Playground può avere un container diverso: non elimina né aggiorna automaticamente i quaderni del precedente. Esporta dalla vecchia versione e importa dalla sidebar un `.nnbackup` o una cartella `.nnbook`. Per cercare i pacchetti in una cartella usa Recupero quaderni → Importa quaderni da una cartella. Non selezionare il progetto `.swiftpm` nell’importatore di quaderni. Conserva l’originale finché la copia non è riaperta e controllata. Questo pacchetto non è un IPA firmato.
 
@@ -181,6 +229,13 @@ Libreria con cartelle/sottocartelle, copertine colore/fotografiche, preferiti, r
 Audio CAF segmentato, pausa/ripresa, timeline/seek, gestione interruzioni e collegamento dai tratti ai momenti registrati. Vision OCR su pagina/area; Apple Speech richiesto esclusivamente on-device, a finestre per file lunghi. Ricerca nel testo, PDF, OCR e trascrizioni con pagina/minuto. Ricerca semantica opzionale con embedding italiani del sistema se disponibili.
 
 Studio offline estrattivo, schemi, flashcard/quiz e ripasso persistente. L’estrazione locale seleziona frasi delle fonti: non è un LLM. AI remota opzionale con client HTTPS, consenso, token backend in Keychain e citazioni validate. Il [backend Node](backend/README.md) ha 23 test locali superati; hosting, modello, segreti e prova live non sono configurati.
+
+### Prime consegne
+
+- **0.3.1** — correzioni di carta, scala e stabilità del canvas rispetto ai controlli su iPad della 0.3. [Dettagli della 0.3.1](docs/FIXES_0_3_1.md).
+- **0.3** — evoluzione di quaderni e fogli, inchiostro, strumenti, audio, ricerca, studio ed export. [Verifica della 0.3](docs/TESTING_0_3.md).
+- **0.2.2** e **0.2.1** — correzioni della visibilità dei tratti tra aspetto chiaro e scuro, controlli per carta e percorsi dei dati. [0.2.2](docs/FIXES_0_2_2.md) · [0.2.1](docs/FIXES_0_2_1.md).
+- **0.2** e **0.1** — prime prove del progetto e dei flussi di libreria, scrittura e audio su iPad. [Verifica delle prime versioni](docs/TESTING_0_2.md).
 
 ## Permessi e finestre
 

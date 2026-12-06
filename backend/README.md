@@ -1,10 +1,18 @@
-# Gateway gestito e piattaforma NeuralNotes 0.6
+# Backend NeuralNotes
+
+## Stato della beta 1.0.0 (249)
+
+La beta firmata include accesso Apple e sincronizzazione privata dei quaderni tramite CloudKit. Il pacchetto della 249 si installa tramite TestFlight. L’app può usare iCloud tramite l’Account Apple di sistema. La Lente può usare le funzioni locali o un motore configurato dall’utente. Il gateway gestito, Supabase e i relativi segreti vengono configurati separatamente per il servizio online. La 249 non incorpora un URL di produzione per il gateway. [Stato TestFlight](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) · [CloudKit](../release/CLOUDKIT_SCHEMA.md) · [Produzione](../release/DELIVERY.md).
+
+L’interfaccia attuale usa Apple come accesso principale. Gli endpoint email descritti qui sotto appartengono al backend e ai test del ciclo di vita, mentre il collegamento della sessione Apple al servizio gestito richiede un gateway configurato e un collaudo con identità reali. Lo storico per versione dell’app è nel [README principale](../README.md#cronologia-delle-versioni).
+
+## Gateway gestito e piattaforma 0.6
 
 Stato del 25 ottobre 2026: **55 test Node passati**, più integrazione locale reale Auth/email/PostgREST/RLS/Storage/quote/sessioni con due account e trasporto AI simulato. Blueprint di staging e preflight disponibili; servizi pubblici non attivati. [Attivazione e test riproducibili](ACTIVATION.md), [delivery e credenziali richieste](../release/DELIVERY.md).
 
 Il client email, il profilo/esportazione/cancellazione account, la coda backup, la sincronizzazione dei quaderni chiusi e la cronologia delle versioni sono implementati. La community dispone di API, ma non è una community pubblica già avviata. [Configurazione e limiti](ENVIRONMENT.md). Le sezioni seguenti descrivono anche il percorso personale HMAC e l’adapter Responses precedente, ancora disponibili: non confonderli con il servizio gestito multiutente. `npm start` esegue `start.mjs`; per i test usa `node --test backend/*.test.mjs` dalla radice e il controllo PostgreSQL separato `backend/platform/verify.ps1`. I documenti 0.17/0.18 rimangono riferimenti storici.
 
-# NeuralNotes backend personale
+## Backend personale
 
 Server Node 22+ senza dipendenze npm. Implementa `POST /v1/study`, `POST /v1/lookup`, `POST /v1/quiz` e la ricerca web facoltativa `POST /v1/research`. Usa la Responses REST API con output JSON strutturato per appunti/quiz e annotazioni URL per la ricerca. Il modello è una configurazione obbligatoria: non viene scelto un modello a pagamento automaticamente. Non vengono eseguite chiamate provider durante i test.
 

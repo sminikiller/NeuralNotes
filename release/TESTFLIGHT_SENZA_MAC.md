@@ -1,11 +1,11 @@
 # TestFlight senza Mac: beta interna di NeuralNotes
 
-GitHub compila l'app con Xcode 26.6 su un Mac nel cloud, la firma con il tuo certificato e la carica su App Store Connect. Sull'iPad la installi poi con l'app TestFlight. Non servono né un Mac né Swift Playgrounds.
+GitHub compila l’app con Xcode 27 su un Mac nel cloud, la firma con il certificato del team e la carica su App Store Connect. Sull’iPad la installi con TestFlight. [Workflow di verifica e distribuzione](../.github/workflows/verify.yml).
 
 Questa è la **beta interna**: la usi tu (e chi aggiungi al team) per il collaudo sull'iPad.
 - Non passa dalla revisione di Apple.
 - Non richiede backend pubblico né pagine privacy.
-- La build 212 permette di esportare i quaderni in iCloud Drive tramite File. Per distribuire poi una beta con sincronizzazione privata serve il profilo CloudKit Production. [Attivazione iCloud](CLOUDKIT_SCHEMA.md).
+- La beta 249 è firmata con il profilo CloudKit Production e offre la sincronizzazione privata dei quaderni. La copia su iCloud Drive tramite File è disponibile separatamente. [Stato beta](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) · [Collaudo iCloud](CLOUDKIT_SCHEMA.md).
 
 Restano attivi i backup su File, l'export nativo e il cloud dell'account, quando il servizio sarà pubblicato. La pubblicazione sull'App Store usa invece il percorso completo di [DELIVERY.md](DELIVERY.md).
 

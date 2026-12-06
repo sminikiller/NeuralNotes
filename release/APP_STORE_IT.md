@@ -1,53 +1,64 @@
-# NeuralNotes — materiale per App Store Connect
+# NeuralNotes su App Store
 
-Bozza editoriale del 25 ottobre 2026, non una scheda già pubblicata. La build 1.0 va caricata soltanto dopo i gate in `DELIVERY.md`. Non dichiarare disponibili cloud/AI prima del relativo collaudo pubblico.
+Scheda italiana preparata a partire dalla beta **1.0.0 (249)**, compilata per iPadOS 17 o successivo. La 249 è attiva per i tester interni. La versione pubblica e le sue funzioni online dipendono dalla configurazione finale descritta nel [percorso di produzione](DELIVERY.md). [Stato della build Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816).
 
-Nome: **NeuralNotes**
+## Metadati italiani
 
-Sottotitolo: **Appunti, PDF e studio**
+| Campo | Valore proposto |
+| --- | --- |
+| Nome | NeuralNotes |
+| Sottotitolo | Appunti, PDF e studio |
+| Categoria primaria | Istruzione |
+| Categoria secondaria | Produttività |
+| Piattaforma | iPad |
+| Parole chiave | appunti,quaderni,pdf,powerpoint,pencil,lezioni,trascrizione,flashcard,studio,mappe |
+| URL di assistenza | https://github.com/sminikiller/NeuralNotes/blob/codex/photo-perspective-sync-center/SUPPORT.md |
 
-Categoria proposta: Istruzione. Secondaria: Produttività. Solo iPad.
+### Descrizione
 
-## Descrizione
+Scrivi a mano, raccogli documenti e ripassa sul tuo iPad. Con NeuralNotes puoi tenere il materiale di una lezione accanto agli appunti e ritrovare il punto in cui avevi smesso di leggere.
 
-Uno spazio per scrivere, raccogliere documenti e studiare sul tuo iPad.
+- Crea quaderni e organizza le materie in cartelle. Personalizza copertina, simbolo e carta anche dopo la creazione.
+- Scrivi con Apple Pencil, scegli penne ed evidenziatori e usa livelli, forme, righello e goniometro. Seleziona un gruppo di tratti per spostarlo, ruotarlo o copiarlo.
+- Annota un PDF oppure affianca PDF e presentazioni PowerPoint agli appunti. Cerca il testo disponibile e inserisci una porzione della pagina come immagine.
+- Importa foto, raddrizza la prospettiva e ritaglia nello stesso pannello. Puoi riaprire la foto e correggerla in seguito.
+- Registra una lezione o importa un audio da File. Ritrova un punto della registrazione dagli appunti, trascrivi nelle lingue supportate e correggi o esporta il testo.
+- Costruisci mappe ed elenchi, organizza i capitoli e copri le risposte con lo scotch per ripassare. Usa flashcard, quiz e gli esercizi della guida integrata.
+- Condividi un PDF o salva un backup modificabile del quaderno. La sincronizzazione iCloud è facoltativa e usa il tuo Account Apple.
 
-Organizza i quaderni in cartelle, scrivi con Apple Pencil e affianca testo, immagini e annotazioni. Scegli il foglio e gli strumenti più adatti alla tua attività, riduci la toolbar quando vuoi concentrarti e ritrova la pagina su cui stavi lavorando.
+Puoi creare e modificare quaderni in locale senza accedere. Microfono, fotocamera e riconoscimento vocale vengono richiesti quando scegli le relative funzioni.
 
-- Penne, evidenziatori, gomme, selezione e forme, con annulla e ripristina.
-- Importazione e annotazione di PDF, immagini da Foto e fotocamera, scansione e raddrizzamento delle foto.
-- Registrazioni collegate agli appunti, trascrizione, correzione del testo ed esportazione di audio e trascrizioni.
-- Ricerca, OCR, flashcard e guida alle funzioni.
-- Esportazione PDF e backup nativo dei quaderni.
+### Testo promozionale
 
-La scrittura e la gestione locale dei quaderni sono disponibili senza account. Microfono, fotocamera e riconoscimento vocale sono facoltativi e richiesti quando usi le rispettive funzioni. La disponibilità della trascrizione dipende dalla lingua e dalle funzioni del dispositivo.
+Scrivi con Apple Pencil, consulta PDF e slide accanto al foglio e trasforma gli appunti in mappe, flashcard e sessioni di ripasso.
 
-## Paragrafo da aggiungere solo dopo l’attivazione dei servizi
+## Screenshot iPad
 
-Con un account NeuralNotes puoi collegare i quaderni al cloud e ritrovare le versioni precedenti. Le funzioni AI online aiutano a spiegare una selezione, approfondire un concetto e preparare materiale di studio. Richiedono connessione e sono soggette ai limiti del servizio. Le risposte possono contenere errori: verifica sempre le fonti.
+Usa immagini del simulatore iPad Pro 13″ oppure dell’iPad con contenuti dimostrativi. Le risoluzioni accettate per questo formato includono 2064 × 2752 px in verticale e 2752 × 2064 px in orizzontale. [Specifiche Apple](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications).
 
-## Parole chiave
+Ordine della galleria
 
-appunti,quaderni,pdf,pencil,studio,lezioni,trascrizione,flashcard,scrittura
+1. Libreria con più quaderni e copertine.
+2. Editor con appunti di una lezione e strumenti di scrittura.
+3. Mappa sul foglio e strumenti Studio.
+4. Guida con esercizi e, se l’anteprima è leggibile, raddrizzamento e ritaglio di una foto.
 
-## Screenshot da acquisire sulla build firmata
+Le immagini si acquisiscono dalla stessa revisione applicativa della 249, con dati sintetici e senza ricostruire l’interfaccia. Il [collaudo della galleria](https://github.com/sminikiller/NeuralNotes/actions/runs/47684275996) conserva gli originali.
 
-1. Libreria con quaderni sintetici e copertine diverse.
-2. Scrittura e immagini su foglio a quadretti, toolbar compatta.
-3. PDF affiancato agli appunti.
-4. Raddrizzamento di una foto sintetica.
-5. Audio e trascrizione con contenuti sintetici.
-6. Lente e centro sincronizzazione solo se i servizi sono realmente attivi.
+## Note per App Review
 
-Usare i formati richiesti da App Store Connect al momento dell’upload. Nessuno screenshot di Playgrounds, dati personali, contenuti protetti di terzi o servizi non disponibili.
+NeuralNotes è un’app iPad. All’avvio è possibile creare e usare un quaderno senza login.
 
-## Note per App Review da completare
+1. Toccare **Nuovo quaderno**, scegliere il nome, salvare e aprire l’editor. Scrivere o inserire una casella di testo, poi provare **Annulla**.
+2. Toccare il **+ cerchiato → Studio** per provare mappe, elenchi e ripasso. **⋯ → Guida completa** apre i tutorial nell’editor.
+3. Per il lettore affiancato, aprire **Documento di riferimento**, selezionare un PDF o PowerPoint da File e usare **Ritaglia** per inserire una porzione negli appunti.
+4. Le richieste di microfono, fotocamera e riconoscimento vocale si attivano dalle rispettive funzioni. L’audio in background supporta una registrazione avviata esplicitamente dall’utente.
+5. **Libreria → Account e servizi** contiene accesso Apple, iCloud, motore AI, privacy, assistenza e recupero. Per verificare iCloud, chiudere il quaderno prima di sincronizzarlo. Per eventuali servizi gestiti inclusi nella build pubblica, aggiungere l’accesso di prova e i relativi passaggi a queste note.
 
-- Spiegare che l’app può essere usata localmente senza login.
-- Indicare dove trovare microfono, fotocamera e riconoscimento vocale; il background audio è usato per la registrazione avviata dall’utente.
-- Fornire un accesso di revisione realmente funzionante o una modalità demo completa per le funzioni online. Non pubblicare credenziali nel repository.
-- Indicare Account e servizi → Privacy e assistenza e Account NeuralNotes → cancellazione account.
-- Dichiarare quote e funzioni effettivamente incluse nella beta. Community pubblica, pagamenti e abbonamenti non sono inclusi in questa prima delivery.
-- Completare questionario età, disponibilità territoriale, informazioni sull’operatore e dichiarazioni commerciali richieste dall’account.
+## Campi da completare su App Store Connect
 
-Il nome e il Bundle ID devono essere disponibili nel team Apple; la loro presenza nel sorgente non prova la registrazione.
+- URL privacy con titolare, contatto e condizioni effettive. [Testo e dichiarazioni privacy](PRIVACY_AND_SUPPORT.md).
+- URL di assistenza e recapito di risposta per gli utenti. [Guida di assistenza](../SUPPORT.md).
+- Screenshot da caricare e note di contatto dei revisori.
+- Questionari privacy, età, crittografia e disponibilità territoriale, in base alla build scelta. [Campi App Store Connect](https://developer.apple.com/help/app-store-connect/reference/app-information/required-localizable-and-editable-properties/).
+- Build della versione 1.0.0 scelta in Distribuzione. Dopo il preflight positivo, aggiungere la versione e inviarla ad App Review. [Procedura Apple](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
