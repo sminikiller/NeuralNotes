@@ -26,15 +26,31 @@ export async function uploadIPadScreenshots(appID, localizationID, { get, create
   const { data: library } = await get(`apps/${appID}/assetLibrary`);
   const { data: catalog } = await get('appAssetLibraryRefData', {
     'filter[placementTypes]': placementType, 'filter[features]': 'APP_STORE_VERSIONS',
-    'fields[appAssetLibraryRefData]': 'placementProfileGroups,imageSpecs',
+    'fields[appAssetLibraryRefData]': 'features,placementProfileGroups,placementTypes,imageSpecs',
   });
   const reference = catalog[0]?.attributes;
-  const groups = reference?.placementProfileGroups.filter(group => group.displayClass === 'IPAD_13_DISPLAY') ?? [];
-  const group = groups.length === 1 ? groups[0].groupId ?? groups[0].id : null;
+  const groups = reference?.placementProfileGroups.filter(group =>
+    group.platform === 'IPAD_APP_STORE' && group.displayClassId === 'IPAD_13_DISPLAY') ?? [];
+  const group = groups.length === 1 ? groups[0].placementProfileGroupId : null;
   if (!library?.id || !group) throw new Error('Could not identify the App Store 13-inch iPad placement group');
+  const policy = reference.features.find(feature => feature.featureId === 'APP_STORE_VERSIONS')
+    ?.placementPolicies.find(item => item.placementType === placementType);
+  const maximum = policy?.groupLimits.find(limit => limit.groupIds.includes(group))?.maxCount;
+  const type = reference.placementTypes.find(item => item.placementTypeId === placementType);
+  const acceptedSpecs = type?.specMappings.find(mapping => mapping.placementGroupId === group)?.specs ?? [];
+  if (!maximum || !acceptedSpecs.length) throw new Error('Could not read the App Store iPad screenshot limits');
+  for (const screenshot of screenshots) {
+    const [width, height] = screenshot.size.split('x').map(Number);
+    if (!reference.imageSpecs.some(spec => acceptedSpecs.includes(spec.specId) &&
+      spec.dimensions.minWidth <= width && width <= spec.dimensions.maxWidth &&
+      spec.dimensions.minHeight <= height && height <= spec.dimensions.maxHeight &&
+      spec.mimeTypes.includes('image/png') && screenshot.data.length <= spec.maxFileSize)) {
+      throw new Error(`The App Store specification does not accept ${screenshot.fileName}`);
+    }
+  }
 
   const placementsPath = `appStoreVersionLocalizations/${localizationID}/placements`;
-  const filter = { 'filter[placementType]': placementType, 'filter[placementGroup]': group, limit: '50' };
+  const filter = { 'filter[placementType]': placementType, 'filter[placementGroup]': group, include: 'image', limit: '50' };
   const { data: existing } = await get(placementsPath, filter);
   const expected = new Map();
   for (const screenshot of screenshots) {
@@ -47,7 +63,7 @@ export async function uploadIPadScreenshots(appID, localizationID, { get, create
   }
   const additions = [...expected.values()].filter(image =>
     !image || !existing.some(placement => placement.relationships?.image?.data?.id === image.id));
-  if (existing.length + additions.length > 10) throw new Error('The iPad screenshot group has insufficient free slots');
+  if (existing.length + additions.length > maximum) throw new Error('The iPad screenshot group has insufficient free slots');
 
   for (const [screenshot, prior] of expected) {
     const image = prior ?? (await create(imageType, {
@@ -77,11 +93,11 @@ export async function uploadIPadScreenshots(appID, localizationID, { get, create
     let confirmed;
     for (let attempt = 0; attempt < 20; attempt++) {
       const { data: asset } = await get(`${imageType}/${image.id}`);
-      if (['PREPARE_FOR_SUBMISSION', 'APPROVED'].includes(asset.attributes.state)) {
+      if (['COMPLETE', 'PREPARE_FOR_SUBMISSION', 'APPROVED'].includes(asset.attributes.state)) {
         confirmed = asset;
         break;
       }
-      if (['FAILED', 'INVALID', 'DEVELOPER_REMOVED'].includes(asset.attributes.state)) break;
+      if (['FAILED', 'REJECTED', 'ARCHIVED'].includes(asset.attributes.state)) break;
       await delay(2000);
     }
     const size = confirmed?.attributes.imageAsset;
