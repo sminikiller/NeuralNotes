@@ -2,6 +2,8 @@
 
 Scheda italiana preparata a partire dalla beta **1.0.0 (249)**, compilata per iPadOS 17 o successivo. La 249 è attiva per i tester interni. La versione pubblica e le sue funzioni online dipendono dalla configurazione finale descritta nel [percorso di produzione](DELIVERY.md). [Stato della build Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816).
 
+La bozza su App Store Connect è la versione **1.0**, in preparazione. Descrizione, testo promozionale, parole chiave e URL di assistenza sono stati salvati e riletti dalla scheda italiana. [Conferma della bozza](https://github.com/sminikiller/NeuralNotes/actions/runs/47685441053).
+
 ## Metadati italiani
 
 | Campo | Valore proposto |
@@ -38,12 +40,12 @@ Usa immagini del simulatore iPad Pro 13″ oppure dell’iPad con contenuti dimo
 
 Ordine della galleria
 
-1. Libreria con più quaderni e copertine.
-2. Editor con appunti di una lezione e strumenti di scrittura.
-3. Mappa sul foglio e strumenti Studio.
-4. Guida con esercizi e, se l’anteprima è leggibile, raddrizzamento e ritaglio di una foto.
+1. [Libreria](screenshots/01-libreria.png) con più quaderni e copertine.
+2. [Editor](screenshots/02-appunti.png) con appunti di una lezione e strumenti di scrittura.
+3. [Mappa](screenshots/03-mappe.png) sul foglio.
+4. [Guida](screenshots/04-guida.png) con esercizi interattivi.
 
-Le immagini si acquisiscono dalla stessa revisione applicativa della 249, con dati sintetici e senza ricostruire l’interfaccia. Il [collaudo della galleria](https://github.com/sminikiller/NeuralNotes/actions/runs/47684275996) conserva gli originali.
+Le immagini sono PNG RGB originali, **2064 × 2752 px**, estratti dalla stessa revisione applicativa della 249. I quaderni e i testi sono dimostrativi. Il [collaudo della galleria](https://github.com/sminikiller/NeuralNotes/actions/runs/47684275996) conserva gli originali e i tre test UI superati.
 
 ## Note per App Review
 

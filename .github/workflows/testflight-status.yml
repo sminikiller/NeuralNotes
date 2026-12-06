@@ -14,6 +14,10 @@ on:
         description: Fill missing Italian text in the editable App Store 1.0.0 draft
         type: boolean
         default: false
+      upload_store_screenshots:
+        description: Add the reviewed iPad screenshots to the editable Italian App Store draft
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -30,6 +34,7 @@ jobs:
           NN_STATUS_BUILD: ${{ inputs.build }}
           NN_STATUS_ICLOUD: ${{ inputs.check_icloud }}
           NN_PREPARE_STORE_DRAFT: ${{ inputs.prepare_store_draft }}
+          NN_UPLOAD_STORE_SCREENSHOTS: ${{ inputs.upload_store_screenshots }}
           NN_ASC_KEY_BASE64: ${{ secrets.NN_ASC_KEY_BASE64 }}
           NN_ASC_KEY_ID: ${{ secrets.NN_ASC_KEY_ID }}
           NN_ASC_ISSUER_ID: ${{ secrets.NN_ASC_ISSUER_ID }}

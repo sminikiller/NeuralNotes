@@ -4,7 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const buildNumber = process.env.NN_STATUS_BUILD;
 const checkICloud = process.env.NN_STATUS_ICLOUD === 'true';
-const prepareStoreDraft = process.env.NN_PREPARE_STORE_DRAFT === 'true';
+const uploadScreenshots = process.env.NN_UPLOAD_STORE_SCREENSHOTS === 'true';
+const prepareStoreDraft = process.env.NN_PREPARE_STORE_DRAFT === 'true' || uploadScreenshots;
 if (checkICloud && prepareStoreDraft) throw new Error('Choose a single Apple operation');
 if (!checkICloud && !prepareStoreDraft && !/^\d{1,10}$/.test(buildNumber ?? '')) throw new Error('A numeric build number is required');
 for (const key of ['NN_ASC_KEY_BASE64', 'NN_ASC_KEY_ID', 'NN_ASC_ISSUER_ID']) {
@@ -18,13 +19,13 @@ const input = `${header}.${payload}`;
 const key = createPrivateKey(Buffer.from(process.env.NN_ASC_KEY_BASE64, 'base64'));
 const signature = sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
 const token = `${input}.${signature}`;
-async function request(path, params = {}, update) {
+async function request(path, params = {}, update, method = update ? 'PATCH' : 'GET') {
   const url = new URL(`https://api.appstoreconnect.apple.com/v1/${path}`);
   url.search = new URLSearchParams(params).toString();
   const headers = { Authorization: `Bearer ${token}` };
   if (update) headers['Content-Type'] = 'application/json';
   const response = await fetch(url, {
-    method: update ? 'PATCH' : 'GET', headers,
+    method, headers,
     body: update ? JSON.stringify(update) : undefined, signal: AbortSignal.timeout(30000)
   });
   const body = await response.json();
@@ -88,6 +89,14 @@ if (prepareStoreDraft) {
             if (readback.data.attributes[field] !== value) throw new Error(`Store draft readback mismatch for ${field}`);
           }
           report.updated = Object.keys(attributes);
+        }
+        if (uploadScreenshots) {
+          const { uploadIPadScreenshots } = await import('./app_store_screenshots.mjs');
+          report.screenshots = await uploadIPadScreenshots(apps.data[0].id, draft.id, {
+            get,
+            create: (path, data) => request(path, {}, { data }, 'POST'),
+            update: (path, data) => request(path, {}, { data }),
+          });
         }
       }
     }
