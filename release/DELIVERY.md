@@ -4,7 +4,7 @@
 
 La beta interna **1.0.0 (249)** è valida e attiva nel gruppo `io`. Usa il Bundle ID `com.lorenzominichilli.neuralnotes`, SDK iOS 27.0 e il profilo con CloudKit Production. L’accesso Apple è incluso nell’app firmata. Sorgenti verificati `d1d8dc24b5690c6586e0bc74b4e001c6a8faced3`. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/47162058867) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) · [Schema iCloud](CLOUDKIT_SCHEMA.md).
 
-La scheda italiana per App Store, le note per App Review, l’assistenza e la bozza privacy sono pronte nel repository. La configurazione `NN_PRODUCTION_CONFIG` è ancora assente su GitHub. Devono essere verificati gli URL pubblici, il recapito per privacy e assistenza, il gateway gestito e le prove fisiche di accettazione. La pubblicazione su App Store resta da inviare. [Scheda e screenshot](APP_STORE_IT.md) · [Assistenza](../SUPPORT.md) · [Privacy](PRIVACY_AND_SUPPORT.md).
+La bozza italiana **1.0** in App Store Connect contiene descrizione, testo promozionale, parole chiave, URL di assistenza e quattro screenshot per iPad 13″. La configurazione `NN_PRODUCTION_CONFIG` è ancora assente su GitHub. Il preflight richiede l’informativa pubblica e il recapito privacy, il gateway gestito e le prove fisiche di accettazione. La bozza Apple resta in preparazione. [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47686397254) · [Scheda e screenshot](APP_STORE_IT.md) · [Assistenza](../SUPPORT.md) · [Privacy](PRIVACY_AND_SUPPORT.md).
 
 ## 1. Verificare SDK e archivio
 
@@ -66,7 +66,7 @@ Compilare una copia di [production.example.json](production.example.json) con ri
 | Firma e SDK | Archivio firmato, iOS SDK 27 e upload confermato per la beta |
 | CloudKit | Schema Production e firma verificati. Rimane il flusso su due iPad fisici |
 | App e quaderni | Test Core, 300 test nativi, un test UI, Release e ZIP riusciti. Rimangono aggiornamento dei quaderni reali, registrazione lunga, standby, fotocamera e Pencil |
-| Privacy e assistenza | Testi predisposti. Serve finalizzare URL pubblici e contatto privato |
+| Privacy e assistenza | Assistenza pubblicata e inserita nella scheda italiana. Restano informativa definitiva, URL privacy e contatto privato |
 | Gateway gestito | Rimangono URL HTTPS con `/ready`, provider AI live, SMTP, prova con due account e cancellazione |
 
 ```powershell

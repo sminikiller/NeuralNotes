@@ -1,5 +1,7 @@
 # NeuralNotes 0.33.2
 
+Questa nota descrive la prima build **210** della versione sorgente 0.33.2. Le build successive fino alla **249**, con iCloud, PowerPoint e il cursore unico, sono nella [cronologia TestFlight](../README.md#cronologia-delle-versioni).
+
 La build **1.0.0 (210)** è disponibile in TestFlight per il gruppo interno `io`. [Esito del caricamento](https://github.com/sminikiller/NeuralNotes/actions/runs/44272460687) · [Conferma di App Store Connect](https://github.com/sminikiller/NeuralNotes/actions/runs/44281111346).
 
 L’editor del quaderno nasconde la barra di stato con orario e batteria. In Solo foglio, l’area di scrittura raggiunge i bordi superiore e inferiore. In vista normale la fascia delle pagine arriva al bordo inferiore, con un piccolo margine tra il cursore e il gesto Home.

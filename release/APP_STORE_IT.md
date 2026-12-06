@@ -45,7 +45,7 @@ Ordine della galleria
 3. [Mappa](screenshots/03-mappe.png) sul foglio.
 4. [Guida](screenshots/04-guida.png) con esercizi interattivi.
 
-Le immagini sono PNG RGB originali, **2064 × 2752 px**, estratti dalla stessa revisione applicativa della 249. I quaderni e i testi sono dimostrativi. Il [collaudo della galleria](https://github.com/sminikiller/NeuralNotes/actions/runs/47684275996) conserva gli originali e i tre test UI superati.
+Le immagini sono PNG RGB originali, **2064 × 2752 px**, estratti dalla stessa revisione applicativa della 249. I quaderni e i testi sono dimostrativi. Il [collaudo della galleria](https://github.com/sminikiller/NeuralNotes/actions/runs/47684275996) conserva gli originali e i tre test UI superati. Apple ha elaborato e associato tutte e quattro le immagini alla bozza italiana per iPad 13″. [Conferma da App Store Connect](https://github.com/sminikiller/NeuralNotes/actions/runs/47686397254).
 
 ## Note per App Review
 
@@ -61,6 +61,6 @@ NeuralNotes è un’app iPad. All’avvio è possibile creare e usare un quadern
 
 - URL privacy con titolare, contatto e condizioni effettive. [Testo e dichiarazioni privacy](PRIVACY_AND_SUPPORT.md).
 - URL di assistenza e recapito di risposta per gli utenti. [Guida di assistenza](../SUPPORT.md).
-- Screenshot da caricare e note di contatto dei revisori.
+- Recapiti per i revisori e inserimento delle note di collaudo.
 - Questionari privacy, età, crittografia e disponibilità territoriale, in base alla build scelta. [Campi App Store Connect](https://developer.apple.com/help/app-store-connect/reference/app-information/required-localizable-and-editable-properties/).
-- Build della versione 1.0.0 scelta in Distribuzione. Dopo il preflight positivo, aggiungere la versione e inviarla ad App Review. [Procedura Apple](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
+- Build di produzione da selezionare in Distribuzione. La bozza Apple mostra `1.0` e la beta corrente usa `1.0.0`. Verificare la corrispondenza con la build finale prima di inviarla ad App Review. [Procedura Apple](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/).
