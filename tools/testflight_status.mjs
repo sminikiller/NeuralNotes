@@ -42,16 +42,21 @@ function saveReport(report) {
 if (prepareStoreDraft) {
   const apps = await get('apps', { 'filter[bundleId]': 'com.lorenzominichilli.neuralnotes' });
   if (apps.data.length !== 1) throw new Error('Expected exactly one NeuralNotes app');
-  const versions = await get(`apps/${apps.data[0].id}/appStoreVersions`, {
-    'filter[platform]': 'IOS', 'filter[versionString]': '1.0.0'
-  });
+  const versions = await get(`apps/${apps.data[0].id}/appStoreVersions`, { 'filter[platform]': 'IOS', limit: '50' });
+  const stateOf = version => version.attributes.appVersionState ?? version.attributes.appStoreState;
+  const exact = versions.data.filter(({ attributes }) => attributes.versionString === '1.0.0');
+  const initialDrafts = versions.data.filter(version =>
+    ['1.0', '1'].includes(version.attributes.versionString) && stateOf(version) === 'PREPARE_FOR_SUBMISSION');
+  const candidates = exact.length ? exact : initialDrafts;
   const report = { checkedAt: new Date().toISOString(), version: '1.0.0', locale: 'it',
-    state: null, blocked: null, updated: [], existing: [] };
-  if (versions.data.length !== 1) {
-    report.blocked = 'Expected exactly one iPad App Store version 1.0.0';
+    state: null, blocked: null, updated: [], existing: [],
+    versions: versions.data.map(version => ({ version: version.attributes.versionString, state: stateOf(version) })) };
+  if (candidates.length !== 1) {
+    report.blocked = 'No unique editable App Store draft for the first version';
   } else {
-    const version = versions.data[0];
-    report.state = version.attributes.appVersionState ?? version.attributes.appStoreState;
+    const version = candidates[0];
+    report.version = version.attributes.versionString;
+    report.state = stateOf(version);
     if (report.state !== 'PREPARE_FOR_SUBMISSION') {
       report.blocked = 'Version is outside the editable preparation state';
     } else {
