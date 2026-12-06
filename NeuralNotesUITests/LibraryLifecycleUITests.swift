@@ -1,6 +1,72 @@
 import XCTest
+import UIKit
 
 final class LibraryLifecycleUITests: XCTestCase {
+    @MainActor
+    func testCaptureAppStoreScreenshotsWithSampleNotebooks() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        device.orientation = .portrait
+        defer { device.orientation = orientation }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-light"]
+        app.launch()
+        let create = app.buttons["newNotebookButton"]
+        let name = app.textFields["notebookNameField"]
+        for title in ["Fisica", "Storia", "Matematica", "Letteratura"] {
+            XCTAssertTrue(create.waitForExistence(timeout: 10))
+            create.tap()
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            name.tap()
+            name.typeText(title)
+            app.buttons["saveNotebookButton"].tap()
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5))
+        }
+
+        func capture(_ name: String) {
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.name = name
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+
+        capture("store-01-libreria")
+        app.buttons["Fisica"].tap()
+        let open = app.buttons["openEditorButton"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        open.tap()
+
+        let canvas = app.descendants(matching: .any)["pencilCanvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        let text = app.buttons["tool-Testo con Pencil"]
+        XCTAssertTrue(text.isHittable)
+        text.tap()
+        canvas.coordinate(withNormalizedOffset: .init(dx: 0.26, dy: 0.31)).tap()
+        let input = app.textViews["pageTextInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("Energia e movimento\n\nEnergia cinetica\nAumenta con la massa e con il quadrato della velocita.\n\nEnergia potenziale\nDipende dalla posizione del corpo.")
+        app.buttons["pageTextDone"].tap()
+        let pen = app.buttons["tool-Penna"]
+        XCTAssertTrue(pen.waitForExistence(timeout: 5))
+        pen.tap()
+        capture("store-02-appunti")
+
+        let insert = app.buttons["editorInsertMenu"]
+        XCTAssertTrue(insert.waitForExistence(timeout: 5))
+        insert.tap()
+        let study = app.buttons["openStudyKit"]
+        XCTAssertTrue(study.waitForExistence(timeout: 5))
+        study.tap()
+        let map = app.buttons["insertStudyDiagram"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        map.tap()
+        XCTAssertTrue(insert.waitForExistence(timeout: 5))
+        capture("store-03-mappe")
+    }
+
     @MainActor
     func testLastEditedPageCoverChoicePersistsThroughProcessRelaunch() throws {
         continueAfterFailure = false
