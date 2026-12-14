@@ -16,10 +16,18 @@ enum PageEditHistoryRoot {
         Task.detached(priority: .utility) { discard(stale, in: root) }
         return root
     }
+    // A caller can construct the folder URL before creating it. Foundation
+    // then preserves a missing directory slash, unlike the enumerated parent.
+    // Normalize directory identity without accepting links or prefix matches.
+    private static func directory(_ url: URL) -> URL {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        return URL(fileURLWithPath: resolved.path, isDirectory: true)
+    }
     /// Only UUID directories owned by this feature are eligible. This never
     /// enumerates notebooks, user backup folders or explicitly injected roots.
     static func orphanCandidates(in root: URL) throws -> [URL] {
-        let folder = root.standardizedFileURL.resolvingSymlinksInPath()
+        guard root.isFileURL else { throw WorkspaceFailure.invalidPath }
+        let folder = directory(root)
         return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]).filter { url in
             let name = url.lastPathComponent
             guard name.hasPrefix("edit-"), UUID(uuidString: String(name.dropFirst(5))) != nil else { return false }
@@ -29,8 +37,9 @@ enum PageEditHistoryRoot {
         }
     }
     static func discard(_ candidates: [URL], in root: URL) {
-        let folder = root.standardizedFileURL.resolvingSymlinksInPath()
-        for url in candidates {
+        guard root.isFileURL else { return }
+        let folder = directory(root)
+        for url in candidates where url.isFileURL {
             let name = url.lastPathComponent
             guard name.hasPrefix("edit-"), UUID(uuidString: String(name.dropFirst(5))) != nil,
                   url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent() == folder,

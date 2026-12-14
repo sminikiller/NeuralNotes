@@ -50,7 +50,11 @@ public struct RulerGuide: Equatable, Sendable {
         }
         guard low <= high else { return nil }
         let t = min(high, max(low, (point.x - ox) * ux + (point.y - oy) * uy))
-        return StrokeSample(x: ox + ux * t, y: oy + uy * t)
+        // Reconstructing an endpoint from a clipped parameter can overshoot
+        // the page by one floating-point unit on a rotated guide.
+        let px = ox + ux * t, py = oy + uy * t
+        guard px.isFinite, py.isFinite else { return nil }
+        return StrokeSample(x: min(width, max(0, px)), y: min(height, max(0, py)))
     }
     public mutating func snapAngle() {
         guard angle.isFinite else { angle = 0; return }
