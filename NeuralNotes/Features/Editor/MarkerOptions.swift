@@ -25,7 +25,7 @@ extension EditorViewModel {
             guard marks != previous else { status = "Parole già evidenziate"; return }
             let before = captureEdit()
             value.pdfMarkups = marks; try PageValidation.validate(value); page = value
-            recordEdit(before, label: "Evidenzia parole"); drawingChanged(preservingRecognizedWords: true)
+            recordEdit(before, label: "Evidenzia parole"); drawingChanged(preservingRecognizedWords: true, markupOnly: true)
         } catch { self.error = error.localizedDescription }
     }
     func chooseMarkerWidth(_ value: Double) {

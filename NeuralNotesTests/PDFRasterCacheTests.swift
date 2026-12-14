@@ -9,9 +9,10 @@ import NeuralNotesCore
 
 private actor PDFScanReaderProbe {
     private(set) var calls = 0, blackPixels = 0
-    func read(_ data: Data) -> [PageWord] {
+    func read(_ bitmap: OCRBitmap) -> [PageWord] {
         calls += 1
-        if let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+        let image = bitmap.image
+        if image.width > 0 && image.height > 0 {
             var bytes = [UInt8](repeating: 255, count: image.width * image.height * 4)
             bytes.withUnsafeMutableBytes { buffer in
                 if let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
@@ -188,6 +189,40 @@ final class PDFRasterCacheTests: XCTestCase {
         let color = try pixel(highlighted, at: CGPoint(x: 400, y: 65))
         XCTAssertGreaterThan(color[0], 245); XCTAssertGreaterThan(color[1], 245); XCTAssertEqual(Double(color[2]), 191, accuracy: 3)
     }
+    @MainActor func testLiveMarkerUsesResidentPixelsWhilePaperDetailArrivesWithoutASecondGrid() async throws {
+        let (root, pages) = try source(dense: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let page = pages[0], pdf = PDFRasterCache.shared
+        pdf.clear(); defer { pdf.clear() }
+        await pdf.preparePreview(page: page, package: root)
+        let bounds = CGRect(x: 0, y: 0, width: 580, height: 160)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+        let marker = MarkerCompositionCache(), token = UUID()
+        let path = UIBezierPath(rect: CGRect(x: 30, y: 40, width: 400, height: 35)).cgPath
+        @MainActor func frame() -> UIImage {
+            renderer.image { output in
+                marker.drawLiveMarker(page: page, baseline: PKDrawing(), token: token, footprint: path, color: .yellow,
+                    package: root, bounds: bounds, scale: 1, in: output.cgContext, pdfMode: .resident)
+            }
+        }
+        let first = frame()
+        XCTAssertGreaterThan(try blackPixels(first), 40)
+        XCTAssertLessThan(try pixel(first, at: CGPoint(x: 395, y: 62))[2], 180)
+        XCTAssertEqual(pdf.queuedCount, 0)
+        let prepared = await pdf.prepareDetail(page: page, package: root, bounds: bounds, scale: 3)
+        XCTAssertTrue(prepared)
+        let count = pdf.rasterizations
+        for _ in 0..<20 { _ = frame() }
+        XCTAssertEqual(marker.builds, 1)
+        marker.clear()
+        let sharp = frame()
+        XCTAssertGreaterThan(try blackPixels(sharp), 40)
+        XCTAssertEqual(marker.builds, 2)
+        await pdf.waitUntilIdle()
+        XCTAssertEqual(pdf.rasterizations, count)
+        XCTAssertEqual(pdf.mainThreadRasterizations, 0)
+    }
     @MainActor func testInvalidPDFStopsRequestsAndMemoryWarningKeepsTheCacheBounded() async throws {
         let (root, pages) = try source(pages: 18); defer { try? FileManager.default.removeItem(at: root) }
         let cache = PDFRasterCache(maximumBytes: 4 * 1024 * 1024)
@@ -232,7 +267,13 @@ final class PDFRasterCacheTests: XCTestCase {
         let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
         host.updateNativeInkVisibility()
         XCTAssertFalse(host.emptyInkCover.isHidden); XCTAssertTrue(host.paperDetail.isHidden)
-        model.strokeBegan(); model.canvas.drawing = PKDrawing(strokes: [stroke])
+        model.strokeBegan()
+        let rasterSource = try XCTUnwrap(PDFRasterSource(page: page, package: workspace.package))
+        let detail = Notification(name: PDFRasterCache.didRender, object: nil, userInfo: ["sources": [rasterSource]])
+        let preview = Notification(name: PDFRasterCache.didRender, object: nil, userInfo: ["sources": [rasterSource], "previews": [rasterSource]])
+        XCTAssertTrue(host.deferPDFDetailIfWriting(detail))
+        XCTAssertFalse(host.deferPDFDetailIfWriting(preview))
+        model.canvas.drawing = PKDrawing(strokes: [stroke])
         model.drawingChanged()
         // No synchronizePage/layout call here: drawingDidChange must replace
         // the empty cover with its high-resolution PDF detail immediately.
@@ -294,6 +335,8 @@ final class PDFRasterCacheTests: XCTestCase {
             XCTAssertTrue((PDFDocument(url: file)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             let before = DocumentRenderCache.shared.pdfOpens, probe = PDFScanReaderProbe()
             let index = PageWordIndex { await probe.read($0) }
+            index.preparePDFMarker(page, model: model)
+            index.prepare(page, model: model)
             index.prepare(page, model: model)
             let deadline = Date().addingTimeInterval(10)
             while index.isPreparing(page), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }

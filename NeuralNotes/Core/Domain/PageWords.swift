@@ -53,9 +53,12 @@ public enum PageWords {
     /// The word under a point. An underline sits just below its words, so a point up
     /// to about one line below a word still selects it; a word hit directly wins.
     public static func word(at point: CGPoint, in words: [PageWord], tolerance: CGFloat = 4) -> Int? {
+        word(at: point, in: words, tolerance: tolerance, candidates: words.indices)
+    }
+    private static func word(at point: CGPoint, in words: [PageWord], tolerance: CGFloat, candidates: some Sequence<Int>) -> Int? {
         var best: (index: Int, score: CGFloat)?
-        for (index, word) in words.enumerated() {
-            let box = word.rect
+        for index in candidates {
+            let box = words[index].rect
             guard !box.isNull, box.width > 0, box.height > 0,
                   point.x >= box.minX - tolerance, point.x <= box.maxX + tolerance else { continue }
             let score: CGFloat
@@ -73,8 +76,12 @@ public enum PageWords {
 
     /// The nearest word within a distance, for strokes that start or end between words.
     public static func nearest(to point: CGPoint, in words: [PageWord], within limit: CGFloat) -> Int? {
+        nearest(to: point, in: words, within: limit, candidates: words.indices)
+    }
+    private static func nearest(to point: CGPoint, in words: [PageWord], within limit: CGFloat, candidates: some Sequence<Int>) -> Int? {
         var best: (index: Int, distance: CGFloat)?
-        for (index, word) in words.enumerated() where !word.rect.isNull {
+        for index in candidates where !words[index].rect.isNull {
+            let word = words[index]
             let dx = max(word.rect.minX - point.x, 0, point.x - word.rect.maxX)
             let dy = max(word.rect.minY - point.y, 0, point.y - word.rect.maxY)
             let distance = hypot(dx, dy)
@@ -97,20 +104,80 @@ public enum PageWords {
         guard let first = trace.first, let last = trace.last, !words.isEmpty else { return [] }
         var box = CGRect(origin: first, size: .zero)
         for point in trace { box = box.union(CGRect(origin: point, size: .zero)) }
-        let heights = words.map(\.rect.height).filter { $0 > 0 }.sorted()
-        let line = heights.isEmpty ? 12 : heights[heights.count / 2]
-        let closed = trace.count > 4 && hypot(last.x - first.x, last.y - first.y) < max(24, max(box.width, box.height) * 0.35)
-        if area || (closed && box.height > line * 2) {
+        let closed = isClosed(trace, first: first, last: last, box: box)
+        if area || (closed && box.height > lineHeight(words) * 2) {
             return closed ? inside(polygon: trace, in: words) : inside(rect: box, in: words)
         }
         guard let range = range(from: first, to: last, in: words) else { return [] }
         return Array(range)
     }
 
+    private static func isClosed(_ trace: [CGPoint], first: CGPoint, last: CGPoint, box: CGRect) -> Bool {
+        trace.count > 4 && hypot(last.x - first.x, last.y - first.y) < max(24, max(box.width, box.height) * 0.35)
+    }
+    private static func lineHeight(_ words: [PageWord]) -> CGFloat {
+        let heights = words.map(\.rect.height).filter { $0 > 0 }.sorted()
+        return heights.isEmpty ? 12 : heights[heights.count / 2]
+    }
+
+    /// Prepared once for a marker gesture. Preserve source/reading order and the
+    /// Lens scoring rules, including starts in the gap between two lines.
+    public struct StrokePicker {
+        private struct Group {
+            let words: [PageWord], firstIndex: Int?, line: CGFloat
+            private var rows: [Int: [Int]] = [:]
+            init(words: [PageWord], start: CGPoint) {
+                self.words = words
+                firstIndex = PageWords.word(at: start, in: words) ?? PageWords.nearest(to: start, in: words, within: 24)
+                line = PageWords.lineHeight(words)
+                guard firstIndex != nil, words.count > 64 else { return }
+                for i in words.indices {
+                    let r = words[i].rect
+                    // Include both the underline tolerance and nearest-word halo.
+                    guard let lo = row(r.minY - 24), let hi = row(r.maxY + max(24, 1.1 * r.height)),
+                          hi >= lo, hi - lo <= 16 else { rows = [:]; return }
+                    for key in lo...hi { rows[key, default: []].append(i) }
+                }
+            }
+            private func row(_ y: CGFloat) -> Int? {
+                y.isFinite && abs(y) < 1_000_000 ? Int(floor(y / 48)) : nil
+            }
+            func endIndex(_ p: CGPoint) -> Int? {
+                guard !rows.isEmpty, let key = row(p.y) else {
+                    return PageWords.word(at: p, in: words) ?? PageWords.nearest(to: p, in: words, within: 24)
+                }
+                guard let candidates = rows[key] else { return nil }
+                return PageWords.word(at: p, in: words, tolerance: 4, candidates: candidates)
+                    ?? PageWords.nearest(to: p, in: words, within: 24, candidates: candidates)
+            }
+        }
+        private let groups: [Group]
+        public init(groups: [[PageWord]], start: CGPoint) {
+            self.groups = groups.map { Group(words: $0, start: start) }
+        }
+        public func selection(trace: [CGPoint], bounds: CGRect) -> (words: [PageWord], indices: [Int])? {
+            guard let first = trace.first, let last = trace.last else { return nil }
+            let closed = PageWords.isClosed(trace, first: first, last: last, box: bounds)
+            for group in groups {
+                if closed && bounds.height > group.line * 2 {
+                    let indices = PageWords.inside(polygon: trace, in: group.words)
+                    if !indices.isEmpty { return (group.words, indices) }
+                } else if let a = group.firstIndex, let b = group.endIndex(last) {
+                    return (group.words, Array(min(a, b)...max(a, b)))
+                }
+            }
+            return nil
+        }
+    }
+
     /// Whole words inside a lasso: a word counts when its center is inside the shape.
     public static func inside(polygon: [CGPoint], in words: [PageWord]) -> [Int] {
         guard polygon.count >= 3 else { return [] }
-        return words.indices.filter { contains(polygon, CGPoint(x: words[$0].rect.midX, y: words[$0].rect.midY)) }
+        let bounds = polygon.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        return words.indices.filter {
+            let p = CGPoint(x: words[$0].rect.midX, y: words[$0].rect.midY)
+            return p.x >= bounds.minX && p.x <= bounds.maxX && p.y >= bounds.minY && p.y <= bounds.maxY && contains(polygon, p)
+        }
     }
 
     /// Whole words inside a rectangle: a word counts when its center is inside.

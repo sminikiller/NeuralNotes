@@ -202,8 +202,8 @@ final class EditorViewModel {
                 guard prepared, !Task.isCancelled, self.hasLease, !self.hasActiveStroke, !self.dirty,
                       self.page?.id == page.id, self.page?.revision == page.revision else { return }
                 let image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: self.activeLayerID, workspace: self.workspace, maxDimension: 1600, layers: .all, pdfMode: .interactive)
-                guard let data = image.pngData() else { return }
-                let text = try await VisionOCRService().recognize(image: data).map(\.text).joined(separator: "\n")
+                guard !Task.isCancelled, !self.hasActiveStroke, let bitmap = image.cgImage else { return }
+                let text = try await VisionOCRService().recognize(bitmap: OCRBitmap(image: bitmap)).map(\.text).joined(separator: "\n")
                 _ = try await self.workspace.storeAutomaticOCR(pageID: page.id, revision: page.revision, text: text)
                 _ = try await self.workspace.indexedChunks()
             } catch { /* OCR is derived and optional; notebook contents remain authoritative. */ }
@@ -316,14 +316,16 @@ final class EditorViewModel {
         refreshDrawingGuides()
     }
 
-    func drawingChanged(preservingRecognizedWords: Bool = false, penStart: Int? = nil) {
+    func drawingChanged(preservingRecognizedWords: Bool = false, penStart: Int? = nil, markupOnly: Bool = false) {
         guard !loading else { return }
         guard !movingObjects else { return }
-        inkDisplayGeneration = UUID()
         zoomWritingController?.mainDrawingChanged()
-        (canvas.superview as? CanvasHost)?.updateNativeInkVisibility()
-        if let host = canvas.superview as? CanvasHost {
-            host.markerReadability.update(host, penStart: penStart)
+        if !markupOnly {
+            inkDisplayGeneration = UUID()
+            (canvas.superview as? CanvasHost)?.updateNativeInkVisibility()
+            if let host = canvas.superview as? CanvasHost {
+                host.markerReadability.update(host, penStart: penStart)
+            }
         }
         if tool == .eraser && drawingShape { return }
         if let page {
@@ -332,7 +334,7 @@ final class EditorViewModel {
             let preserve = preservingRecognizedWords || markerGesture
             PageWordIndex.shared.invalidate(page, preservingRecognizedWords: preserve)
         }
-        if tool == .marker, !hasActiveStroke { configureTool() }
+        if !markupOnly, tool == .marker, !hasActiveStroke { configureTool() }
         if editBeforeGesture != nil && !usingInkTool && !finishingInkGesture { scheduleInkCommit() }
         dirty = true; status = "Modifiche da salvare"
         debounce?.cancel()
@@ -365,13 +367,24 @@ final class EditorViewModel {
         EditorInkSignatures.make(canvas.drawing)
     }
 
-    func strokeBegan() {
-        guard hasLease, !loading, !navigating, canEditActiveLayer else { return }
+    /// Word and rectangle highlights edit page objects. Keep the existing
+    /// PencilKit tiles and the empty-page cover in place for their entire gesture.
+    func beginMarkupGesture() {
+        prepareStroke()
+        drawingShape = true
+    }
+
+    private func prepareStroke() {
         cancelMaintenance()
         searchFocus = nil
         recognitionNoticeTask?.cancel(); recognitionNotice = nil
         finishInkGesture()
         rememberPalette()
+    }
+
+    func strokeBegan() {
+        guard hasLease, !loading, !navigating, canEditActiveLayer else { return }
+        prepareStroke()
         usingInkTool = true
         // PencilKit publishes the finished PKStroke later. Uncover its live ink now.
         (canvas.superview as? CanvasHost)?.updateNativeInkVisibility()
@@ -663,6 +676,15 @@ final class EditorViewModel {
         (pagePresenter as? CanvasHost)?.synchronizePage()
         UserDefaults.standard.set(current.id.uuidString, forKey: "editor.page.\(workspace.documentID)")
         if tool == .lens { prepareLensWords() }
+        if current.pdfFile != nil {
+            // Let rapid navigation settle. Extract only this page's immutable
+            // text layer off the UI thread, never speculative scan OCR.
+            Task(priority: .utility) { [weak self, id = current.id] in
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                guard let self, self.hasLease, let page = self.page, page.id == id else { return }
+                PageWordIndex.shared.preparePDFMarker(page, model: self)
+            }
+        }
     }
 
     func addPage() async {

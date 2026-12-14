@@ -48,7 +48,9 @@ final class MarkerCompositionCache {
     func draw(page: PageSnapshot, baseline: PKDrawing, token: UUID, delta: PKDrawing, package: URL,
               bounds: CGRect, scale: CGFloat, hiddenIDs: Set<UUID>, hiddenTextID: UUID?, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
         let limitedScale = max(0.05, min(scale, sqrt(2_000_000 / max(1, bounds.width * bounds.height))))
-        let nextPDFVersion = pdfMode == .vector ? 0 : PDFRasterCache.shared.version(page: page, package: package)
+        // Resident-only overlays invalidate explicitly on a display notification.
+        // A tile arriving between two Pencil samples must not rebuild the viewport.
+        let nextPDFVersion = (pdfMode == .vector || pdfMode == .resident) ? 0 : PDFRasterCache.shared.version(page: page, package: package)
         if self.package != package || self.token != token || self.page?.hasSamePaperContent(as: page) != true || self.bounds != bounds || self.scale != limitedScale || self.hiddenIDs != hiddenIDs || self.hiddenTextID != hiddenTextID || self.pdfVersion != nextPDFVersion || self.pdfMode != pdfMode {
             self.package = package; self.token = token; self.page = page; self.bounds = bounds; self.scale = limitedScale
             self.hiddenIDs = hiddenIDs; self.hiddenTextID = hiddenTextID; builds += 1

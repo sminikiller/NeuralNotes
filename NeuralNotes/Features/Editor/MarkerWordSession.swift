@@ -11,9 +11,11 @@ final class MarkerWordSession {
     private let before: PKDrawing
     private let pageID: UUID
     private let wordMode: Bool
-    private var groups: [[PageWord]]
+    private var picker: PageWords.StrokePicker?
+    private var traceBounds = CGRect.null
     private var ready: Bool
     private var trace: [CGPoint] = []
+    private var freehandPath = CGMutablePath()
     private let preview: LiveMarkerPreview
     private let color: UIColor
     private let width: Double, opacity: Double
@@ -26,30 +28,40 @@ final class MarkerWordSession {
     private var lastWordRects: [CGRect]?
     var selectsWords: Bool { wordMode }
     init?(host: CanvasHost, model: EditorViewModel) {
-        guard let page = model.page, model.markerCustomInput else { return nil }
+        guard model.hasLease, !model.loading, !model.navigating, model.canEditActiveLayer, let page = model.page, model.markerCustomInput else { return nil }
         self.host = host; self.model = model; pageID = page.id; before = model.canvas.drawing
         wordMode = model.wordHighlightEnabled
-        groups = wordMode ? PageWordIndex.shared.groups(for: page) : []
-        ready = PageWordIndex.shared.isReady(page)
+        ready = false
         self.page = page; color = PaperInk.color(model.ink); width = model.markerWidth
         let selectedColor = InkColor(model.ink), strength = model.writingOptions.effectiveMarkerOpacity
         opacity = strength
-        existingHighlights = Set((page.pdfMarkups ?? []).filter {
+        existingHighlights = wordMode ? Set((page.pdfMarkups ?? []).filter {
             $0.wordHighlight == true && ($0.color ?? .yellow) == selectedColor && ($0.opacity ?? 0.25) == strength
-        }.map { WordRect(CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) })
+        }.map { WordRect(CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) }) : []
         preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: color, opacity: strength)
-        model.strokeBegan(); model.drawingShape = true
+        if wordMode { model.beginMarkupGesture() }
+        else { model.strokeBegan(); model.drawingShape = true }
     }
     private func refreshWords() {
-        guard wordMode, !ready, let page = model?.page, page.id == pageID, PageWordIndex.shared.isReady(page) else { return }
-        groups = PageWordIndex.shared.groups(for: page); ready = true
+        guard wordMode, !ready, let start = trace.first, let page = model?.page, page.id == pageID else { return }
+        ready = PageWordIndex.shared.isReady(page)
+        if picker == nil || ready {
+            picker = PageWords.StrokePicker(groups: PageWordIndex.shared.groups(for: page), start: start)
+        }
     }
     func move(_ samples: [CGPoint]) {
-        guard host != nil else { return }; trace.append(contentsOf: samples)
-        if trace.count > 2000 { trace = trace.enumerated().filter { $0.offset % 2 == 0 || $0.offset == trace.count - 1 }.map(\.element) }
+        guard host != nil, !samples.isEmpty else { return }
+        let first = trace.isEmpty
+        trace.append(contentsOf: samples)
+        let thin = trace.count > 2000
+        if thin { trace = trace.enumerated().filter { $0.offset % 2 == 0 || $0.offset == trace.count - 1 }.map(\.element) }
+        if wordMode {
+            if thin { traceBounds = .null }
+            for point in (thin ? trace : samples) { traceBounds = traceBounds.union(CGRect(origin: point, size: .zero)) }
+        }
         refreshWords()
         let path = UIBezierPath()
-        if wordMode, let selected = PageWords.selection(trace: trace, groups: groups) {
+        if wordMode, let selected = picker?.selection(trace: trace, bounds: traceBounds) {
             // Use the exact committed word rectangles and skip already-colored words.
             let pageBox = CGRect(x: 0, y: 0, width: page.width, height: page.height)
             let rects = selected.indices.map { selected.words[$0].rect.insetBy(dx: -1.5, dy: -1.5).intersection(pageBox) }
@@ -59,26 +71,26 @@ final class MarkerWordSession {
             for rect in rects { path.append(UIBezierPath(rect: rect)) }
             preview.update(path: path.cgPath)
         } else if !wordMode {
-            for (i, p) in trace.enumerated() { if i == 0 { path.move(to: p) } else { path.addLine(to: p) } }
-            preview.update(path: path.cgPath.copy(strokingWithWidth: CGFloat(width), lineCap: .round, lineJoin: .round, miterLimit: 10))
+            if thin { freehandPath = CGMutablePath() }
+            for (i, p) in (thin ? trace : samples).enumerated() {
+                if (first || thin) && i == 0 { freehandPath.move(to: p) } else { freehandPath.addLine(to: p) }
+            }
+            preview.update(path: freehandPath.copy(strokingWithWidth: CGFloat(width), lineCap: .round, lineJoin: .round, miterLimit: 10))
         } else { lastWordRects = nil; preview.update(path: path.cgPath) }
     }
 
     func finish(cancelled: Bool) {
         defer {
-            if let host {
-                host.synchronizePage(); host.surface.layer.displayIfNeeded(); host.paperDetail.layer.displayIfNeeded(); host.emptyInkCover.layer.displayIfNeeded()
-                host.foregroundObjects.layer.displayIfNeeded(); host.markerReadability.layer.displayIfNeeded()
-            }
+            // The final surface and preview removal share the same frame.
+            host?.synchronizePage()
             preview.removeFromSuperview()
         }
         guard let model, model.page?.id == pageID else { return }
         if wordMode {
-            refreshWords()
-            let selected = PageWords.selection(trace: trace, groups: groups)
-            model.cancelGuidedInk(before)
+            model.drawingShape = false
             guard !cancelled else { return }
-            if let selected { model.highlightWords(selected) }
+            refreshWords()
+            if let selected = picker?.selection(trace: trace, bounds: traceBounds) { model.highlightWords(selected) }
             else {
                 model.status = model.page.map { PageWordIndex.shared.isPreparing($0) } == true
                     ? "Lettura delle parole in corso: ripassa quando sono pronte"

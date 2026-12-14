@@ -4,7 +4,7 @@ import NeuralNotesCore
 
 /// Export always uses the original vector PDF. Screen surfaces share a small
 /// preview and reusable, fixed pixel tiles instead of decoding PDF on touch.
-enum PDFRenderMode: Equatable { case vector, preview, interactive }
+enum PDFRenderMode: Equatable { case vector, preview, interactive, resident }
 
 struct PDFRasterSource: Hashable, Sendable {
     let url: URL, index: Int, width: Double, height: Double
@@ -126,7 +126,7 @@ final class PDFRasterCache: NSObject {
     }
     /// Requests are keyed to immutable PDF source, page index and output size;
     /// ink edits, object movement and undo never invalidate the PDF background.
-    func draw(page: PageSnapshot, package: URL, in context: CGContext, detailed: Bool) {
+    func draw(page: PageSnapshot, package: URL, in context: CGContext, detailed: Bool, requestDetail: Bool = true) {
         guard let source = PDFRasterSource(page: page, package: package) else { return }
         let clip = context.boundingBoxOfClipPath.intersection(source.bounds)
         guard !clip.isNull, !clip.isEmpty else { return }
@@ -134,31 +134,36 @@ final class PDFRasterCache: NSObject {
         context.interpolationQuality = .high
         clock &+= 1; let demand = clock
         let preview = previewRequest(source)
-        if let entry = entries[preview.key] { entry.touched = demand; entry.image.draw(in: entry.bounds) }
-        else { request(preview, touched: demand) }
-        guard detailed else { pump(); return }
+        let fallback = entries[preview.key]
+        fallback?.touched = demand
+        if fallback == nil { request(preview, touched: demand) }
         let transform = context.userSpaceToDeviceSpaceTransform
         let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
-        guard scale.isFinite, scale > 0 else { pump(); return }
-        let jobs = detailRequests(source, clip: clip, scale: Double(scale))
-        // Reuse the last available resolution while pinch/scroll asks for new
-        // detail. Fixed tile coordinates avoid rerasterizing each moved viewport.
-        let complete = jobs.allSatisfy { entries[$0.key] != nil }
-        let exactKeys = Set(jobs.map(\.key))
-        let available = entries.filter { $0.key.source == source && !$0.key.part.isPreview && $0.value.bounds.intersects(clip) && (!complete || exactKeys.contains($0.key)) }
+        guard detailed, scale.isFinite, scale > 0 else {
+            if let fallback { fallback.image.draw(in: fallback.bounds) }
+            pump(); return
+        }
+        func paint(_ entry: Entry) {
+            entry.touched = demand
+            let density = CGFloat(entry.image.cgImage?.width ?? 0) / max(0.001, entry.bounds.width)
+            // Bilinear sampling preserves glyph edges at fractional offsets.
+            context.interpolationQuality = density >= scale ? .low : .high
+            entry.image.draw(in: entry.bounds)
+        }
+        // Only the paper viewport owns detail demand. Marker masks have a
+        // different pixel budget and must not compete for a second tile grid.
+        let jobs = requestDetail ? detailRequests(source, clip: clip, scale: Double(scale)) : []
+        if !jobs.isEmpty, jobs.allSatisfy({ entries[$0.key] != nil }) {
+            for job in jobs { if let entry = entries[job.key] { paint(entry) } }
+            pump(); return
+        }
+        if let fallback { fallback.image.draw(in: fallback.bounds) }
+        let available = entries.filter { $0.key.source == source && !$0.key.part.isPreview && $0.value.bounds.intersects(clip) }
             .sorted { lhs, rhs in
                 if case .tile(let a, _, _) = lhs.key.part, case .tile(let b, _, _) = rhs.key.part { return a < b }
                 return false
             }
-        for (_, entry) in available {
-            entry.touched = demand
-            let density = CGFloat(entry.image.cgImage?.width ?? 0) / max(0.001, entry.bounds.width)
-            // Bilinear sampling keeps fractional pans smooth without the
-            // extra edge softening of the high-quality reconstruction filter.
-            // Nearest-neighbour over-darkens glyph edges at these offsets.
-            context.interpolationQuality = density >= scale ? .low : .high
-            entry.image.draw(in: entry.bounds)
-        }
+        for (_, entry) in available { paint(entry) }
         clock &+= 1
         for job in jobs {
             if let entry = entries[job.key] { entry.touched = clock }

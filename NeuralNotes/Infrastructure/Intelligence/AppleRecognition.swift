@@ -4,15 +4,38 @@ import Speech
 import AVFoundation
 import NeuralNotesCore
 
+/// Immutable raster owned by the OCR task. Avoid a full PNG encode on the
+/// editor thread followed immediately by a PNG decode in Vision.
+struct OCRBitmap: @unchecked Sendable {
+    let image: CGImage
+}
+
+private enum VisionSource: Sendable {
+    case bytes(Data)
+    case bitmap(OCRBitmap)
+    func handler() -> VNImageRequestHandler {
+        switch self {
+        case .bytes(let data): return VNImageRequestHandler(data: data, options: [:])
+        case .bitmap(let bitmap): return VNImageRequestHandler(cgImage: bitmap.image, options: [:])
+        }
+    }
+}
+
 struct VisionOCRService: OCRService {
     func recognize(image: Data) async throws -> [OCRTextRegion] {
+        try await recognize(.bytes(image))
+    }
+    func recognize(bitmap: OCRBitmap) async throws -> [OCRTextRegion] {
+        try await recognize(.bitmap(bitmap))
+    }
+    private func recognize(_ source: VisionSource) async throws -> [OCRTextRegion] {
         let operation: Task<[OCRTextRegion], Error> = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.automaticallyDetectsLanguage = true
             request.usesLanguageCorrection = true
-            try VNImageRequestHandler(data: image, options: [:]).perform([request])
+            try source.handler().perform([request])
             try Task.checkCancellation()
             return (request.results ?? []).compactMap { observation -> OCRTextRegion? in
                 guard let text = observation.topCandidates(1).first else { return nil }
@@ -27,13 +50,19 @@ struct VisionOCRService: OCRService {
     /// Single words with their boxes, as fractions of the image (top-left origin), so
     /// the Lens can select handwriting and scans word by word.
     func words(image: Data) async throws -> [PageWord] {
+        try await words(.bytes(image))
+    }
+    func words(bitmap: OCRBitmap) async throws -> [PageWord] {
+        try await words(.bitmap(bitmap))
+    }
+    private func words(_ source: VisionSource) async throws -> [PageWord] {
         let operation: Task<[PageWord], Error> = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.automaticallyDetectsLanguage = true
             request.usesLanguageCorrection = true
-            try VNImageRequestHandler(data: image, options: [:]).perform([request])
+            try source.handler().perform([request])
             try Task.checkCancellation()
             var words: [PageWord] = []
             for observation in request.results ?? [] {

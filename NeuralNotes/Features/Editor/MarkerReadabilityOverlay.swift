@@ -78,7 +78,12 @@ final class MarkerReadabilityOverlay: UIView {
     deinit { NotificationCenter.default.removeObserver(self) }
     @objc private func nnPDFMarkerDetailReady(_ note: Notification) {
         guard let host, let page, !isHidden else { return }
-        if PDFRasterCache.affects(note, page: page, package: host.surface.package) { setNeedsDisplay() }
+        if PDFRasterCache.affects(note, page: page, package: host.surface.package),
+           !host.deferPDFDetailIfWriting(note) { refreshPDFDetail() }
+    }
+    func refreshPDFDetail() {
+        composition.clear()
+        if !isHidden { setNeedsDisplay() }
     }
     func reset() {
         endPen()
@@ -166,14 +171,14 @@ final class MarkerReadabilityOverlay: UIView {
         if let token = model.eraserCompositionToken {
             composition.drawReplacingContent(page: page, drawing: drawing, token: token, package: host.surface.package,
                 bounds: visible, scale: max(0.1, contentScaleFactor * zoom), hiddenIDs: hiddenIDs,
-                hiddenTextID: host.surface.hiddenTextID, in: context, pdfMode: .interactive)
+                hiddenTextID: host.surface.hiddenTextID, in: context, pdfMode: .resident)
             return
         }
         // Cache paper, photos and Multiply strokes independently of ordinary
         // ink. A pen crossing a highlight only needs the intersecting pixels.
         composition.draw(page: page, baseline: markers, token: markerGeneration,
             delta: PKDrawing(), package: host.surface.package, bounds: visible, scale: max(0.1, contentScaleFactor * zoom),
-            hiddenIDs: hiddenIDs, hiddenTextID: host.surface.hiddenTextID, in: context, pdfMode: .interactive)
+            hiddenIDs: hiddenIDs, hiddenTextID: host.surface.hiddenTextID, in: context, pdfMode: .resident)
         let area = context.boundingBoxOfClipPath.insetBy(dx: -2, dy: -2).intersection(visible)
         guard !area.isNull, !area.isEmpty else { return }
         let pens = drawing.strokes.filter { $0.ink.inkType != .marker && $0.renderBounds.intersects(area) }

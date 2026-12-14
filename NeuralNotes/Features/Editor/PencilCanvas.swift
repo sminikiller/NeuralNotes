@@ -155,9 +155,35 @@ final class CanvasHost: UIView {
         return super.hitTest(point, with: event)
     }
 
+    private var pendingPDFDetail: Task<Void, Never>?
+
+    /// Never delay the initial page preview. While drawing, collapse arriving
+    /// high-resolution tiles into one refresh after the Pencil lifts.
+    func deferPDFDetailIfWriting(_ note: Notification) -> Bool {
+        guard model?.hasActiveStroke == true,
+              !PDFRasterCache.affects(note, page: surface.page, package: surface.package, previewOnly: true) else { return false }
+        if pendingPDFDetail == nil {
+            let id = surface.page.id
+            pendingPDFDetail = Task { [weak self] in
+                repeat {
+                    do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+                } while self?.model?.hasActiveStroke == true
+                guard let self, !Task.isCancelled else { return }
+                self.pendingPDFDetail = nil
+                guard self.surface.page.id == id else { return }
+                if !self.paperDetail.isHidden { self.paperDetail.setNeedsDisplay() }
+                if !self.emptyInkCover.isHidden { self.emptyInkCover.setNeedsDisplay() }
+                if !self.layeredScene.isHidden { self.layeredScene.setNeedsDisplay() }
+                self.markerReadability.refreshPDFDetail()
+            }
+        }
+        return true
+    }
+
     func synchronizePage() {
         guard let model, let page = model.page else { return }
         if surface.page.id != page.id {
+            pendingPDFDetail?.cancel(); pendingPDFDetail = nil
             // UIKit may keep the previous backing bitmap until the next draw.
             // Drop page-scoped presentation before exposing another document page.
             CATransaction.begin(); CATransaction.setDisableActions(true)

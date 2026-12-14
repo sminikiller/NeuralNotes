@@ -8,8 +8,8 @@ import NeuralNotesCore
 @MainActor
 final class PageWordIndex {
     static let shared = PageWordIndex()
-    private let recognize: @Sendable (Data) async throws -> [PageWord]
-    init(recognize: @escaping @Sendable (Data) async throws -> [PageWord] = { try await VisionOCRService().words(image: $0) }) {
+    private let recognize: @Sendable (OCRBitmap) async throws -> [PageWord]
+    init(recognize: @escaping @Sendable (OCRBitmap) async throws -> [PageWord] = { try await VisionOCRService().words(bitmap: $0) }) {
         self.recognize = recognize
     }
     private var cache: [String: [PageWord]] = [:]
@@ -80,7 +80,7 @@ final class PageWordIndex {
 
     /// The text layer or the OCR of the page has been read (possibly finding nothing).
     func isReady(_ page: PageSnapshot) -> Bool { cache[key(page)] != nil }
-    func isPreparing(_ page: PageSnapshot) -> Bool { running.contains { $0.contains("|\(page.id)|") } }
+    func isPreparing(_ page: PageSnapshot) -> Bool { digitalRunning.contains(key(page)) || running.contains { $0.contains("|\(page.id)|") } }
 
     /// Optional cached OCR hints only when the page contains exclusively native
     /// handwriting. PDF/photo/typed text and other owners must never dictate
@@ -115,10 +115,14 @@ final class PageWordIndex {
     /// of a large scanned PDF while the user is trying to write.
     func preparePDFMarker(_ page: PageSnapshot, model: EditorViewModel) {
         let cacheKey = key(page)
-        guard let file = page.pdfFile, let index = page.pdfIndex, digitalWords[cacheKey] == nil, !digitalRunning.contains(cacheKey) else { return }
+        guard let file = page.pdfFile, let index = page.pdfIndex, digitalWords[cacheKey] == nil, !digitalRunning.contains(cacheKey), !running.contains(cacheKey) else { return }
         digitalRunning.insert(cacheKey)
         Task {
-            defer { digitalRunning.remove(cacheKey) }
+            defer {
+                digitalRunning.remove(cacheKey)
+                if refreshRequested.remove(cacheKey) != nil, let current = model.page,
+                   key(current) == cacheKey, model.hasLease { prepare(current, model: model) }
+            }
             guard let url = try? await model.workspace.url(file),
                   let words = try? await PDFTextReader.shared.words(url: url, index: index, pageWidth: page.width, pageHeight: page.height),
                   model.page?.id == page.id else { return }
@@ -126,13 +130,16 @@ final class PageWordIndex {
             // An empty digital layer does not mean OCR of the scan completed.
             // Keep the Lens cache unprepared so it can still recognize the image.
             if !words.isEmpty, cache[cacheKey] == nil { store(cacheKey, words) }
-            if model.tool == .marker, !model.hasActiveStroke { model.configureTool() }
         }
     }
 
     func prepare(_ page: PageSnapshot, model: EditorViewModel) {
         let cacheKey = key(page)
         guard cache[cacheKey] == nil else { return }
+        if digitalRunning.contains(cacheKey) {
+            // A marker selected during prefetch still needs OCR if this is a scan.
+            refreshRequested.insert(cacheKey); return
+        }
         if running.contains(cacheKey) {
             // A PDF keeps one cache key across edits. Remember an explicit
             // request for its new epoch instead of silently dropping it.
@@ -151,41 +158,41 @@ final class PageWordIndex {
                 if refresh, let current = model.page, current.id == page.id, model.hasLease {
                     prepare(current, model: model)
                 }
-                // Reprepare a genuinely newer visual epoch after a stale
-                // result; never recursively retry an unchanged failed read.
-                let changedWhileReading = epochs[page.id] != generation
-                if cache[cacheKey] != nil || changedWhileReading, model.tool == .marker, !model.hasActiveStroke { model.configureTool() }
             }
             do {
-            var words: [PageWord] = []
-            if let file = page.pdfFile, let index = page.pdfIndex, let url = try? await model.workspace.url(file) {
-                words = try await PDFTextReader.shared.words(url: url, index: index, pageWidth: page.width, pageHeight: page.height)
-                storeDigital(cacheKey, words)
-            }
-            guard model.page?.id == page.id, self.key(page) == cacheKey, epochs[page.id] == generation else { return }
-            if words.isEmpty {
+                var words: [PageWord] = digitalWords[cacheKey] ?? []
+                if digitalWords[cacheKey] == nil, let file = page.pdfFile, let index = page.pdfIndex, let url = try? await model.workspace.url(file) {
+                    words = try await PDFTextReader.shared.words(url: url, index: index, pageWidth: page.width, pageHeight: page.height)
+                    storeDigital(cacheKey, words)
+                }
+                guard let current = model.page, current.id == page.id,
+                      page.pdfFile == nil || self.key(current) == cacheKey else { return }
+                if !words.isEmpty { store(cacheKey, words); return }
+                guard epochs[page.id] == generation else { return }
                 // Handwriting, scans and photos: word boxes from the OCR of the drawn page.
                 var visual = page; visual.texts = []; visual.tapes = []; visual.shapes = []; visual.connectors = []
                 let prepared = await PDFRasterCache.shared.prepareDetail(page: visual, package: model.workspace.package,
                     bounds: CGRect(x: 0, y: 0, width: page.width, height: page.height), scale: min(2, 2200 / max(page.width, page.height)))
+                while prepared, model.hasActiveStroke, model.hasLease, model.page?.id == page.id, epochs[page.id] == generation {
+                    try await Task.sleep(for: .milliseconds(80))
+                }
                 guard prepared, !Task.isCancelled, model.hasLease, model.page?.id == page.id, self.key(page) == cacheKey, epochs[page.id] == generation else { return }
                 let image = try await DocumentServices.compositeImage(page: visual, drawing: ink, drawingLayerID: model.activeLayerID, workspace: model.workspace, maxDimension: 2200, pdfMode: .interactive)
-                if let data = image.pngData() {
-                    let found = try await recognize(data)
+                if let bitmap = image.cgImage {
+                    let found = try await recognize(OCRBitmap(image: bitmap))
                     let width = CGFloat(page.width), height = CGFloat(page.height)
                     words = found.map { word in
                         PageWord(text: word.text, rect: CGRect(x: word.rect.minX * width, y: word.rect.minY * height,
                                                                width: word.rect.width * width, height: word.rect.height * height))
                     }
                 }
-            }
-            guard model.page?.id == page.id, self.key(page) == cacheKey, epochs[page.id] == generation else { return }
-            store(cacheKey, words)
-            // OCR may finish after a metadata-only autosave. A real content
-            // edit changes the epoch and was rejected by the guard above.
-            if let current = model.page, current.id == page.id, epochs[page.id] == generation {
-                store(key(current), words)
-            }
+                guard model.page?.id == page.id, self.key(page) == cacheKey, epochs[page.id] == generation else { return }
+                store(cacheKey, words)
+                // OCR may finish after a metadata-only autosave. A real content
+                // edit changes the epoch and was rejected by the guard above.
+                if let current = model.page, current.id == page.id, epochs[page.id] == generation {
+                    store(key(current), words)
+                }
             } catch { /* No empty cache on a transient error; the next gesture may retry. */ }
         }
     }

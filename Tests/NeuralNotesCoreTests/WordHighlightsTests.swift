@@ -3,6 +3,35 @@ import Foundation
 @testable import NeuralNotesCore
 
 final class WordHighlightsTests: XCTestCase {
+    func testPreparedDensePageMatchesLensForUnderlinesLoopsAndSourcePriority() {
+        var dense: [PageWord] = []
+        for y in 0..<90 {
+            for x in 0..<12 {
+                let box = CGRect(x: x * 50, y: y * 22, width: 42, height: y % 9 == 0 ? 20 : 13)
+                dense.append(PageWord(text: String(dense.count), rect: box))
+            }
+        }
+        let groups = [dense, [PageWord(text: "typed", rect: CGRect(x: 670, y: 120, width: 70, height: 20))]]
+        let traces: [[CGPoint]] = [
+            [CGPoint(x: 540, y: 45), CGPoint(x: 5, y: 48), CGPoint(x: 24, y: 185)],
+            [CGPoint(x: 6, y: -24), CGPoint(x: 595, y: 1978), CGPoint(x: 380, y: 2000)],
+            [CGPoint(x: 675, y: 123), CGPoint(x: 712, y: 125)],
+            [CGPoint(x: -26, y: 0), CGPoint(x: 132, y: 0), CGPoint(x: 135, y: 95),
+             CGPoint(x: -25, y: 96), CGPoint(x: -26, y: 1)]
+        ]
+        for trace in traces {
+            let picker = PageWords.StrokePicker(groups: groups, start: trace[0])
+            var box = CGRect.null, path: [CGPoint] = []
+            for point in trace {
+                box = box.union(CGRect(origin: point, size: .zero)); path.append(point)
+                let expected = PageWords.selection(trace: path, groups: groups)
+                let result = picker.selection(trace: path, bounds: box)
+                XCTAssertEqual(result?.indices, expected?.indices)
+                XCTAssertEqual(result?.words, expected?.words)
+            }
+        }
+    }
+
     private var words: [PageWord] {
         [PageWord(text: "Energia", rect: CGRect(x: 20, y: 50, width: 60, height: 16)),
          PageWord(text: "conservata", rect: CGRect(x: 86, y: 50, width: 80, height: 16)),

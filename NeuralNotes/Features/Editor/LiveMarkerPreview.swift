@@ -25,7 +25,9 @@ final class LiveMarkerPreview: UIView {
     deinit { NotificationCenter.default.removeObserver(self) }
     @objc private func nnPDFMarkerPreviewReady(_ note: Notification) {
         guard let host, host.model?.page?.id == page.id else { return }
-        if PDFRasterCache.affects(note, page: page, package: host.surface.package) { setNeedsDisplay() }
+        if PDFRasterCache.affects(note, page: page, package: host.surface.package, previewOnly: true) {
+            composition.clear(); setNeedsDisplay()
+        }
     }
     func update(path: CGPath) {
         guard let host, host.model?.page?.id == page.id else { isHidden = true; return }
@@ -56,6 +58,6 @@ final class LiveMarkerPreview: UIView {
             return
         }
         composition.drawLiveMarker(page: page, baseline: baseline, token: token, footprint: footprint,
-            color: color, opacity: color.cgColor.alpha, package: host.surface.package, bounds: visible, scale: contentScaleFactor * zoom, in: context, pdfMode: .interactive)
+            color: color, opacity: color.cgColor.alpha, package: host.surface.package, bounds: visible, scale: contentScaleFactor * zoom, in: context, pdfMode: .resident)
     }
 }

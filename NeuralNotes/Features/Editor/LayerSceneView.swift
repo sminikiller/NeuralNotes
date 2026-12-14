@@ -58,7 +58,8 @@ final class LayerSceneView: UIView {
     required init?(coder: NSCoder) { nil }
     deinit { fallbackTask?.cancel(); detailTask?.cancel(); NotificationCenter.default.removeObserver(self) }
     @objc private func nnLayerPDFReady(_ note: Notification) {
-        if let page, let host, PDFRasterCache.affects(note, page: page, package: host.surface.package) { setNeedsDisplay() }
+        if let page, let host, PDFRasterCache.affects(note, page: page, package: host.surface.package),
+           !host.deferPDFDetailIfWriting(note) { setNeedsDisplay() }
     }
     @objc private func nnLayerMemoryWarning() {
         detailTask?.cancel(); detailTask = nil; detail = nil; detailRequest = nil

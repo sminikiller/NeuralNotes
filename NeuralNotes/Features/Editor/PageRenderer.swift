@@ -24,7 +24,7 @@ enum PageRenderer {
         let paperColor = page.pdfFile == nil ? UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1) : UIColor.white
         context.setFillColor(paperColor.cgColor); context.fill(rect)
         if page.pdfFile != nil, page.pdfIndex != nil, pdfMode != .vector {
-            PDFRasterCache.shared.draw(page: page, package: package, in: context, detailed: pdfMode == .interactive)
+            PDFRasterCache.shared.draw(page: page, package: package, in: context, detailed: pdfMode != .preview, requestDetail: pdfMode == .interactive)
         } else if let file = page.pdfFile, let index = page.pdfIndex,
            let document = DocumentRenderCache.shared.pdf(package.appendingPathComponent(file)),
            index >= 0, index < document.numberOfPages,
@@ -46,8 +46,11 @@ enum PageRenderer {
         }
     }
     static func drawMarkups(_ markups: [PDFMarkup], in context: CGContext) {
+        guard !markups.isEmpty else { return }
+        let clip = context.boundingBoxOfClipPath.insetBy(dx: -2, dy: -2)
         for markup in markups where markup.wordHighlight != true {
             let box = CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height)
+            guard clip.intersects(box) else { continue }
             context.saveGState(); context.setBlendMode(.multiply)
             if markup.kind == .highlight { context.setFillColor(UIColor.systemYellow.withAlphaComponent(0.35).cgColor); context.fill(box) }
             else { context.setStrokeColor(UIColor.systemRed.cgColor); context.setLineWidth(1); context.move(to: CGPoint(x: box.minX, y: box.maxY)); context.addLine(to: CGPoint(x: box.maxX, y: box.maxY)); context.strokePath() }
@@ -57,9 +60,11 @@ enum PageRenderer {
         // stack opacity or produce darker seams between recognized words.
         var groups: [WordMarkStyle: [CGRect]] = [:], order: [WordMarkStyle] = []
         for mark in markups where mark.wordHighlight == true {
+            let box = CGRect(x: mark.x, y: mark.y, width: mark.width, height: mark.height)
+            guard clip.intersects(box) else { continue }
             let style = WordMarkStyle(color: mark.color ?? .yellow, opacity: mark.opacity ?? 0.25)
             if groups[style] == nil { order.append(style) }
-            groups[style, default: []].append(CGRect(x: mark.x, y: mark.y, width: mark.width, height: mark.height))
+            groups[style, default: []].append(box)
         }
         for style in order {
             context.saveGState(); context.setBlendMode(.multiply); context.setAlpha(style.opacity)
@@ -183,6 +188,23 @@ enum PageRenderer {
 // Native ink and autosave metadata live outside the paper raster. Only fields
 // that can change the painted page should invalidate its retained pixels.
 extension PageSnapshot {
+    /// Only appended highlights can keep the earlier paper pixels. Undo,
+    /// restyling, page changes and moving any object require a full refresh.
+    func addedWordDamage(since previous: Self) -> CGRect? {
+        guard pdfFile != nil, layers == nil, let marks = pdfMarkups else { return nil }
+        let old = previous.pdfMarkups ?? []
+        guard marks.count > old.count, marks.starts(with: old) else { return nil }
+        var original = self
+        original.pdfMarkups = previous.pdfMarkups
+        guard original.hasSamePaperContent(as: previous) else { return nil }
+        var damage = CGRect.null
+        for mark in marks.dropFirst(old.count) {
+            guard mark.wordHighlight == true else { return nil }
+            damage = damage.union(CGRect(x: mark.x, y: mark.y, width: mark.width, height: mark.height))
+        }
+        return damage.insetBy(dx: -2, dy: -2)
+    }
+
     func hasSamePaperContent(as other: Self) -> Bool {
         id == other.id && paper == other.paper && appearance == other.appearance &&
             width == other.width && height == other.height && pdfFile == other.pdfFile &&
@@ -229,9 +251,8 @@ final class PageSurfaceView: UIView {
     var page = PageSnapshot() {
         didSet {
             if oldValue.id != page.id { layer.contents = nil }
-            if !oldValue.hasSamePaperContent(as: page) {
-                setNeedsDisplay()
-            }
+            if let damage = page.addedWordDamage(since: oldValue) { setNeedsDisplay(damage) }
+            else if !oldValue.hasSamePaperContent(as: page) { setNeedsDisplay() }
         }
     }
     var package = URL(fileURLWithPath: "/")

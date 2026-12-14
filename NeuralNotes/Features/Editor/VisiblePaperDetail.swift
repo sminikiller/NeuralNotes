@@ -16,7 +16,8 @@ final class VisiblePaperDetail: UIView {
     required init?(coder: NSCoder) { nil }
     deinit { NotificationCenter.default.removeObserver(self) }
     @objc private func nnPDFDetailReady(_ note: Notification) {
-        if let page, !isHidden, PDFRasterCache.affects(note, page: page, package: package) { setNeedsDisplay() }
+        if let page, !isHidden, PDFRasterCache.affects(note, page: page, package: package),
+           (superview as? CanvasHost)?.deferPDFDetailIfWriting(note) != true { setNeedsDisplay() }
     }
     private(set) var redrawRequests = 0
     private var region = CGRect.zero
@@ -44,7 +45,14 @@ final class VisiblePaperDetail: UIView {
         let at = CGPoint(x: (rect.minX - host.surface.frame.minX) / z, y: (rect.minY - host.surface.frame.minY) / z)
         let visible = CGRect(origin: at, size: CGSize(width: rect.width / z, height: rect.height / z))
         let moving = host.canvas.isDragging || host.canvas.isDecelerating || host.canvas.isZooming || host.viewportAnimationActive
-        let contentChanged = page?.hasSamePaperContent(as: host.surface.page) != true || package != host.surface.package || hiddenTextID != host.surface.hiddenTextID || hiddenObjectID != host.surface.hiddenObjectID || hiddenObjectIDs != host.surface.allHiddenObjectIDs
+        let presentationChanged = package != host.surface.package || hiddenTextID != host.surface.hiddenTextID || hiddenObjectID != host.surface.hiddenObjectID || hiddenObjectIDs != host.surface.allHiddenObjectIDs
+        if let page, !presentationChanged, zoom == z, region.contains(visible),
+           let damage = host.surface.page.addedWordDamage(since: page) {
+            self.page = host.surface.page
+            let local = damage.offsetBy(dx: -origin.x, dy: -origin.y).applying(CGAffineTransform(scaleX: z, y: z))
+            retained.setNeedsDisplay(local.integral)
+        }
+        let contentChanged = presentationChanged || page?.hasSamePaperContent(as: host.surface.page) != true
         let needsResolution = zoom != z && (!moving || z / zoom > 1.5 || z / zoom < 0.67)
         let rebuild = contentChanged || !region.insetBy(dx: -0.001, dy: -0.001).contains(visible) || needsResolution
         if rebuild {
@@ -75,7 +83,10 @@ final class VisiblePaperDetail: UIView {
     private func paint(in context: CGContext) {
         guard let page else { return }
         context.scaleBy(x: zoom, y: zoom); context.translateBy(x: -origin.x, y: -origin.y)
-        PageRenderer.draw(page, package: package, in: context, hidingTextID: hiddenTextID, hidingObjectID: hiddenObjectID, hidingObjectIDs: hiddenObjectIDs, pdfMode: .interactive)
+        // A small dirty rectangle should reuse the viewport grid, not start
+        // a higher-resolution tile request sized for a single word.
+        let full = context.boundingBoxOfClipPath.insetBy(dx: -1, dy: -1).contains(region)
+        PageRenderer.draw(page, package: package, in: context, hidingTextID: hiddenTextID, hidingObjectID: hiddenObjectID, hidingObjectIDs: hiddenObjectIDs, pdfMode: full ? .interactive : .resident)
     }
 }
 

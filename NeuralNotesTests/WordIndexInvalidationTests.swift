@@ -8,7 +8,7 @@ private actor DeferredWordReader {
     private(set) var calls = 0
     private var released = false
     private var resume: CheckedContinuation<Void, Never>?
-    func read(_ data: Data) async -> [PageWord] {
+    func read(_ bitmap: OCRBitmap) async -> [PageWord] {
         started = true; calls += 1; let call = calls
         if !released { await withCheckedContinuation { resume = $0 } }
         return [PageWord(text: call == 1 ? "VECCHIO" : "NUOVO", rect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.1))]
