@@ -46,7 +46,7 @@ final class VisiblePaperDetail: UIView {
         let visible = CGRect(origin: at, size: CGSize(width: rect.width / z, height: rect.height / z))
         let moving = host.canvas.isDragging || host.canvas.isDecelerating || host.canvas.isZooming || host.viewportAnimationActive
         let presentationChanged = package != host.surface.package || hiddenTextID != host.surface.hiddenTextID || hiddenObjectID != host.surface.hiddenObjectID || hiddenObjectIDs != host.surface.allHiddenObjectIDs
-        if let page, !presentationChanged, zoom == z, region.contains(visible),
+        if let page, !presentationChanged, zoom == z, region.insetBy(dx: -0.001, dy: -0.001).contains(visible),
            let damage = host.surface.page.addedWordDamage(since: page) {
             self.page = host.surface.page
             let local = damage.offsetBy(dx: -origin.x, dy: -origin.y).applying(CGAffineTransform(scaleX: z, y: z))

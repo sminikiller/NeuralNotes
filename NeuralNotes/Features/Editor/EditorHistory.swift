@@ -57,7 +57,7 @@ extension EditorViewModel {
         let after = EditorContentState(page: finalPage, drawing: bytes, layerID: activeLayerID)
         guard before != after else { return }
         recognitionNoticeTask?.cancel(); recognitionNotice = nil
-        let metadata = (try? JSONEncoder().encode(before.page).count) ?? 0
+        let metadata = historyMetadataBytes(before.page)
         history.record(.content(before, after), label: label,
             cost: (before.drawing?.count ?? 0) + (after.drawing?.count ?? 0) + metadata * 2)
     }

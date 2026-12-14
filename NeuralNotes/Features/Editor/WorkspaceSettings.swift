@@ -125,6 +125,8 @@ extension EditorViewModel {
     }
     func rememberPalette() {
         let item = tool.workspaceTool, color = InkColor(ink), width = thickness
+        if let palette = currentWorkspace.palettes[item.rawValue],
+           palette.recentColors.first == color, palette.recentWidths.first == width { return }
         editWorkspace { profile in
             var palette = profile.palette(for: item); palette.use(color: color, width: width); profile.palettes[item.rawValue] = palette
         }

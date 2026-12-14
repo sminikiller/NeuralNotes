@@ -77,6 +77,7 @@ final class MarkerAndRecognitionTests: XCTestCase {
             host.frame = .init(x: 0, y: 0, width: 768, height: 1024); host.synchronizePage(); host.layoutIfNeeded()
             let session = try XCTUnwrap(MarkerWordSession(host: host, model: model))
             let generation = model.inkDisplayGeneration
+            let unmarkedBytes = model.historyMetadataBytes(page)
             let fullPaints = host.emptyInkCover.redrawRequests
             XCTAssertNil(model.editBeforeGesture)
             XCTAssertTrue(model.hasActiveStroke)
@@ -86,6 +87,9 @@ final class MarkerAndRecognitionTests: XCTestCase {
             XCTAssertFalse(model.hasActiveStroke)
             XCTAssertEqual(model.inkDisplayGeneration, generation)
             XCTAssertEqual(host.emptyInkCover.redrawRequests, fullPaints)
+            let updated = try XCTUnwrap(model.page)
+            XCTAssertGreaterThan(model.historyMetadataBytes(updated), unmarkedBytes)
+            XCTAssertEqual(model.historyMetadataBytes(updated), try JSONEncoder().encode(updated).count)
             XCTAssertNotNil(model.page?.addedWordDamage(since: page))
             XCTAssertNil(page.addedWordDamage(since: try XCTUnwrap(model.page)))
             let cancelled = try XCTUnwrap(MarkerWordSession(host: host, model: model))
@@ -217,6 +221,7 @@ final class MarkerAndRecognitionTests: XCTestCase {
             XCTAssertEqual(lens.indices, [0]); XCTAssertEqual(PageWords.text(lens.indices, in: lens.words), "Energia")
             let host = CanvasHost(canvas: model.canvas); host.model = model
             host.frame = .init(x: 0, y: 0, width: 768, height: 1024); host.synchronizePage(); host.layoutIfNeeded()
+            let generation = model.inkDisplayGeneration
             let first = try XCTUnwrap(MarkerWordSession(host: host, model: model)); first.move(trace); first.finish(cancelled: false)
             let marks = try XCTUnwrap(model.page?.pdfMarkups); XCTAssertEqual(marks.map(\.text), ["Energia"])
             XCTAssertTrue(model.canvas.drawing.strokes.isEmpty); XCTAssertTrue(model.canUndo)
@@ -224,9 +229,7 @@ final class MarkerAndRecognitionTests: XCTestCase {
             XCTAssertEqual(model.page?.pdfMarkups, marks)
             let empty = try XCTUnwrap(MarkerWordSession(host: host, model: model)); empty.move([.init(x: 500, y: 600), .init(x: 550, y: 600)]); empty.finish(cancelled: false)
             XCTAssertEqual(model.inkDisplayGeneration, generation)
-            XCTAssertEqual(host.emptyInkCover.redrawRequests, fullPaints)
-            XCTAssertNotNil(model.page?.addedWordDamage(since: page))
-            XCTAssertNil(page.addedWordDamage(since: try XCTUnwrap(model.page)))
+            XCTAssertNil(model.page?.addedWordDamage(since: page), "Typed notes do not use the PDF tile cache")
             let cancelled = try XCTUnwrap(MarkerWordSession(host: host, model: model)); cancelled.move(trace); cancelled.finish(cancelled: true)
             XCTAssertEqual(model.page?.pdfMarkups, marks); XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
             await model.performUndo(); XCTAssertTrue(model.page?.pdfMarkups?.isEmpty ?? true); XCTAssertFalse(model.canUndo)

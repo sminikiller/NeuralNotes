@@ -150,6 +150,16 @@ final class EditorViewModel {
     var selectRectangle = false
     var selectFreehand = false
     var history = EditHistory<EditorEdit>()
+    @ObservationIgnored private var lastHistoryCost: (page: PageSnapshot, bytes: Int)?
+
+    /// PDF word marks can dominate the serialized page. Consecutive Pencil
+    /// strokes usually share all metadata, including the same copy-on-write arrays.
+    func historyMetadataBytes(_ value: PageSnapshot) -> Int {
+        if let lastHistoryCost, lastHistoryCost.page == value { return lastHistoryCost.bytes }
+        let bytes = (try? JSONEncoder().encode(value).count) ?? 0
+        lastHistoryCost = (value, bytes)
+        return bytes
+    }
     var applyingHistory = false
     @ObservationIgnored var editBeforeGesture: EditorContentState?
     @ObservationIgnored private var usingInkTool = false
@@ -319,9 +329,9 @@ final class EditorViewModel {
     func drawingChanged(preservingRecognizedWords: Bool = false, penStart: Int? = nil, markupOnly: Bool = false) {
         guard !loading else { return }
         guard !movingObjects else { return }
+        if !markupOnly { inkDisplayGeneration = UUID() }
         zoomWritingController?.mainDrawingChanged()
         if !markupOnly {
-            inkDisplayGeneration = UUID()
             (canvas.superview as? CanvasHost)?.updateNativeInkVisibility()
             if let host = canvas.superview as? CanvasHost {
                 host.markerReadability.update(host, penStart: penStart)
@@ -359,6 +369,7 @@ final class EditorViewModel {
         guard !hasActiveStroke else { return false }
         cancelMaintenance()
         await audio?.close()
+        lastHistoryCost = nil
         EditorLeases.shared.release(document: workspace.documentID, owner: leaseOwner); hasLease = false
         return true
     }
@@ -465,7 +476,7 @@ final class EditorViewModel {
         editBeforeGesture = nil
         inkGestureBaseline = nil
         if shaped, let raw, before != raw {
-            let metadata = (try? JSONEncoder().encode(before.page).count) ?? 0
+            let metadata = historyMetadataBytes(before.page)
             history.record(.content(before, raw), label: "Inchiostro", cost: (before.drawing?.count ?? 0) + (raw.drawing?.count ?? 0) + metadata * 2)
             recordEdit(raw, label: "Forma precisa")
         } else {
@@ -670,6 +681,7 @@ final class EditorViewModel {
             canvas = host.replacePageCanvas()
         }
         replaceInkSession(with: drawing)
+        lastHistoryCost = nil
         page = current; selectedObjectID = nil; diagramLabelEditor = nil; dirty = recovered; recoveredFromPrevious = recovered
         status = recovered ? "Revisione precedente recuperata — salva" : "Salvato sul dispositivo"
         configureTool()
