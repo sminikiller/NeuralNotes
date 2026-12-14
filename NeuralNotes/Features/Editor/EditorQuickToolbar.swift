@@ -139,7 +139,9 @@ struct EditorQuickToolbar: View {
     private var selectionBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { model.selectAll() } label: { Image(systemName: "checkmark.square") }.accessibilityLabel("Seleziona tutto")
+                Button { model.selectAll() } label: { Image(systemName: "checkmark.square") }
+                    .accessibilityLabel("Seleziona tutto")
+                    .accessibilityValue(Text(hasSelection ? "Selezione attiva" : "Nessuna selezione"))
                 if hasSelection {
                     Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
                         .accessibilityLabel("Copia selezione")

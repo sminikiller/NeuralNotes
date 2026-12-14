@@ -31,13 +31,13 @@ final class SelectiveEraseUITests: XCTestCase {
         canvas.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.5)).press(forDuration: 0.05,
             thenDragTo: canvas.coordinate(withNormalizedOffset: .init(dx: 0.65, dy: 0.5)))
         app.buttons["tool-Oggetti"].tap(); app.buttons["Seleziona tutto"].tap()
-        XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
-        app.buttons["editorUndo"].tap(); app.buttons["Seleziona tutto"].tap()
+        assertEmptyEditorSelection(app)
+        app.buttons["quickUndo"].tap(); app.buttons["Seleziona tutto"].tap()
         let handle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shapeHandle-")).firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["selectionTransfer"].isEnabled)
-        app.buttons["editorRedo"].tap(); app.buttons["Seleziona tutto"].tap()
-        XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
+        app.buttons["quickRedo"].tap(); app.buttons["Seleziona tutto"].tap()
+        assertEmptyEditorSelection(app)
         let screenshot = XCTAttachment(screenshot: app.screenshot()); screenshot.name = "shape-only-eraser-undo-redo"; screenshot.lifetime = .keepAlways; add(screenshot)
     }
 }

@@ -749,9 +749,10 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
                 items.insert(UIMenu(title: "Tracciato", children: routes), at: 1)
                 items.insert(UIAction(title: "Stile del connettore", image: UIImage(systemName: "paintbrush.pointed")) { _ in model.connectorStyleRequest += 1 }, at: 1)
             }
-            if model.arrangementCount >= 2 {
+            let alignmentCount = model.arrangementCount
+            if alignmentCount >= 2 {
                 let actions = SelectionArrangement.allCases.map { action in
-                    UIAction(title: action.title, attributes: model.arrangementCount < action.minimumCount ? .disabled : []) { _ in model.arrangeSelection(action) }
+                    UIAction(title: action.title, attributes: alignmentCount < action.minimumCount ? .disabled : []) { _ in model.arrangeSelection(action) }
                 }
                 items.insert(UIMenu(title: "Allinea e distribuisci", children: actions), at: 1)
             }

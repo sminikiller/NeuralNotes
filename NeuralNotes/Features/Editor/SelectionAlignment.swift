@@ -6,7 +6,20 @@ import NeuralNotesCore
 extension EditorViewModel {
     var arrangementCount: Int {
         guard let page else { return 0 }
-        return snapObjects(page).filter { selectedIDs.contains($0.id) && !$0.locked }.count + (selectionIncludesInk ? 1 : 0)
+        // The toolbar only needs a count. Computing every rich text layout
+        // belongs to the actual alignment gesture, never to a view refresh.
+        let ink = selectionIncludesInk ? 1 : 0
+        guard !selectedIDs.isEmpty else { return ink }
+        var eligible = selectedIDs.subtracting(page.lockedObjects ?? [])
+        if page.layers != nil {
+            eligible.formIntersection(PageLayers.editableObjectIDs(in: page, layerID: activeLayerID ?? page.id))
+        }
+        var count = ink
+        for item in page.texts where eligible.contains(item.id) { count += 1 }
+        for item in page.images where eligible.contains(item.id) { count += 1 }
+        for item in page.shapes ?? [] where eligible.contains(item.id) { count += 1 }
+        for item in page.tapes ?? [] where eligible.contains(item.id) { count += 1 }
+        return count
     }
     func arrangeSelection(_ action: SelectionArrangement) {
         finishInkGesture(); endTextEdit()
@@ -64,12 +77,13 @@ extension EditorViewModel {
 struct SelectionAlignmentMenu: View {
     @Bindable var model: EditorViewModel
     var body: some View {
+        let count = model.arrangementCount
         Menu {
             ForEach(SelectionArrangement.allCases, id: \.self) { action in
-                Button(action.title) { model.arrangeSelection(action) }.disabled(model.arrangementCount < action.minimumCount)
+                Button(action.title) { model.arrangeSelection(action) }.disabled(count < action.minimumCount)
             }
         } label: { Image(systemName: "align.horizontal.left") }
             .accessibilityLabel("Allinea e distribuisci").accessibilityIdentifier("selectionAlignment")
-            .disabled(model.arrangementCount < 2)
+            .disabled(count < 2)
     }
 }

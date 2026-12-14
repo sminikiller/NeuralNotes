@@ -102,7 +102,7 @@ final class StudyKitUITests: XCTestCase {
         XCTAssertTrue(app.buttons["insertStudyDiagram"].waitForExistence(timeout: 5))
     }
 
-    private func capture(_ name: String, _ app: XCUIApplication) {
+    @MainActor private func capture(_ name: String, _ app: XCUIApplication) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

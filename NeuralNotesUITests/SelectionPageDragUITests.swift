@@ -1,5 +1,19 @@
 import XCTest
 
+extension XCTestCase {
+    // When the source is empty, the selection bar omits its transfer and cut
+    // buttons. Check the real state as well as the absence of the actions.
+    @MainActor func assertEmptyEditorSelection(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let control = app.buttons["Seleziona tutto"]
+        XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
+        let empty = NSPredicate(format: "value == %@", "Nessuna selezione")
+        wait(for: [XCTNSPredicateExpectation(predicate: empty, object: control)], timeout: 8)
+        XCTAssertFalse(app.buttons["selectionTransfer"].exists, file: file, line: line)
+        XCTAssertFalse(app.buttons["selectionQuickCut"].exists, file: file, line: line)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shapeHandle-")).firstMatch.exists, file: file, line: line)
+    }
+}
+
 final class SelectionPageDragUITests: XCTestCase {
     @MainActor func testHeldSelectionReallyDragsToThumbnailWithoutResizingTheCanvasAndUndoesOnce() {
         continueAfterFailure = false
@@ -41,7 +55,7 @@ final class SelectionPageDragUITests: XCTestCase {
         tapReady(app.buttons["quickRedo"]); page(2, in: app)
         app.buttons["Seleziona tutto"].tap(); XCTAssertTrue(handle.waitForExistence(timeout: 5))
         tapReady(app.buttons["editorPreviousPage"]); page(1, in: app)
-        app.buttons["Seleziona tutto"].tap(); XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
+        app.buttons["Seleziona tutto"].tap(); assertEmptyEditorSelection(app)
     }
     @MainActor private func page(_ number: Int, in app: XCUIApplication) {
         let counter = app.buttons["editorPageCounter"]; XCTAssertTrue(counter.waitForExistence(timeout: 15))

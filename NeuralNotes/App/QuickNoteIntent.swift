@@ -3,9 +3,9 @@ import PencilKit
 import NeuralNotesCore
 
 struct QuickNoteIntent: AppIntent {
-    static var title: LocalizedStringResource = "Crea una nota rapida"
-    static var description = IntentDescription("Crea un quaderno nella Inbox di NeuralNotes, con un testo facoltativo.")
-    static var openAppWhenRun: Bool = true
+    static let title: LocalizedStringResource = "Crea una nota rapida"
+    static let description = IntentDescription("Crea un quaderno nella Inbox di NeuralNotes, con un testo facoltativo.")
+    static let openAppWhenRun: Bool = true
     @Parameter(title: "Titolo", default: "Nota rapida") var noteTitle: String
     @Parameter(title: "Testo") var text: String?
     @MainActor

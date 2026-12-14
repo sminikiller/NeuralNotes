@@ -5,7 +5,7 @@ import NeuralNotesCore
 @testable import NeuralNotes
 
 final class EditorInteractionRegressionTests: XCTestCase {
-    @MainActor private func fixture(_ body: (EditorViewModel, CanvasHost) async throws -> Void) async throws {
+    @MainActor private func fixture(_ body: @MainActor (EditorViewModel, CanvasHost) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())

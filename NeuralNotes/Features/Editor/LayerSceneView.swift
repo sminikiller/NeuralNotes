@@ -210,7 +210,7 @@ final class LayerSceneView: UIView {
     }
     func drawScene(in context: CGContext, bounds: CGRect, drawing override: PKDrawing? = nil,
                    marker: CGPath? = nil, color: UIColor? = nil, sourceToken: UUID? = nil) {
-        guard let host, let model = host.model, let page, let ownerID else { return }
+        guard let host, let model = host.model, let page, ownerID != nil else { return }
         PageRenderer.drawPaper(page, package: host.surface.package, in: context, pdfMode: .interactive)
         guard let signature else { return }
         let scene: LayerScene?

@@ -18,7 +18,7 @@ final class EditorQuickActionsUITests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)], timeout: 10)
         undo.tap()
         app.buttons["tool-Oggetti"].tap(); app.buttons["Seleziona tutto"].tap()
-        XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
+        assertEmptyEditorSelection(app)
         XCTAssertTrue(redo.isEnabled); redo.tap(); app.buttons["Seleziona tutto"].tap()
         let handle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shapeHandle-")).firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 8)); XCTAssertTrue(app.buttons["selectionTransfer"].isEnabled)
@@ -399,12 +399,12 @@ final class EditorQuickActionsUITests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: apply)], timeout: 12)
         XCTAssertTrue(app.buttons["quickUndo"].waitForExistence(timeout: 8))
         app.buttons["tool-Oggetti"].tap(); app.buttons["Seleziona tutto"].tap()
-        XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
+        assertEmptyEditorSelection(app)
         app.buttons["quickUndo"].tap(); app.buttons["Seleziona tutto"].tap()
         let handle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shapeHandle-")).firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["selectionTransfer"].isEnabled)
         app.buttons["quickRedo"].tap(); app.buttons["Seleziona tutto"].tap()
-        XCTAssertFalse(app.buttons["selectionTransfer"].isEnabled)
+        assertEmptyEditorSelection(app)
     }
     @MainActor func testPhotoLibraryOpensAndCancelReturnsToTheSameCanvas() {
         let app = XCUIApplication(); openEditor(app)
