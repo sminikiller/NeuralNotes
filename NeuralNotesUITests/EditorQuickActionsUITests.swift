@@ -327,6 +327,23 @@ final class EditorQuickActionsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Cestino vuoto"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testMarkerIntensityIsAccessibleAndPersistsAcrossToolChanges() {
+        let app = XCUIApplication(); openEditor(app)
+        let marker = app.buttons["tool-Evidenziatore"]
+        marker.press(forDuration: 0.6)
+        let intensity = app.sliders["markerOpacity"]
+        XCTAssertTrue(intensity.waitForExistence(timeout: 5))
+        XCTAssertTrue(intensity.isHittable)
+        intensity.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertGreaterThan(intensity.normalizedSliderPosition, 0.95)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.9, dy: 0.8)).tap()
+        app.buttons["tool-Penna"].tap()
+        marker.press(forDuration: 0.6)
+        XCTAssertTrue(intensity.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(intensity.normalizedSliderPosition, 0.95)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "marker-intensity"; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
     @MainActor func testLongPressShowsOptionsAnchoredToPenAndEraser() {
         let app = XCUIApplication(); openEditor(app)
         app.buttons["tool-Penna"].press(forDuration: 0.6)

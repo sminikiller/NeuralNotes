@@ -14,6 +14,7 @@ final class MarkerCompositionCache {
     private var hiddenTextID: UUID?
     private var base: UIImage?
     private var pens: UIImage?
+    private var package: URL?
     private var pdfVersion = -1
     private var pdfMode = PDFRenderMode.vector
     private(set) var builds = 0
@@ -30,16 +31,16 @@ final class MarkerCompositionCache {
         PageRenderer.drawMarkups((page.pdfMarkups ?? []).filter { $0.wordHighlight != true }, in: context)
         var ids = Set(page.objectIDs).subtracting(hiddenIDs)
         if let hiddenTextID { ids.remove(hiddenTextID) }
-        PageRenderer.drawSelected(ids, foreground: false, page: page, package: package, in: context)
+        PageRenderer.drawSelected(ids, foreground: false, page: page, package: package, in: context, displayOnly: pdfMode != .vector)
         PageRenderer.drawMarkups((page.pdfMarkups ?? []).filter { $0.wordHighlight == true }, in: context)
         LegibleInkRenderer.draw(drawing, in: context, bounds: bounds, scale: scale)
     }
     func drawLiveMarker(page: PageSnapshot, baseline: PKDrawing, token: UUID, footprint: CGPath,
-                        color: UIColor, package: URL, bounds: CGRect, scale: CGFloat, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
+                        color: UIColor, opacity: CGFloat = WritingOptions.defaultMarkerOpacity, package: URL, bounds: CGRect, scale: CGFloat, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
         draw(page: page, baseline: baseline, token: token, delta: PKDrawing(), package: package,
             bounds: bounds, scale: scale, hiddenIDs: [], hiddenTextID: nil, in: context, pdfMode: pdfMode)
         context.saveGState(); context.setBlendMode(.multiply)
-        context.setFillColor(color.withAlphaComponent(0.25).cgColor); context.addPath(footprint); context.fillPath()
+        context.setFillColor(color.withAlphaComponent(opacity).cgColor); context.addPath(footprint); context.fillPath()
         context.restoreGState()
         // Existing ordinary ink, including white writing on dark paper, stays above the color.
         pens?.draw(in: bounds)
@@ -48,8 +49,8 @@ final class MarkerCompositionCache {
               bounds: CGRect, scale: CGFloat, hiddenIDs: Set<UUID>, hiddenTextID: UUID?, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
         let limitedScale = max(0.05, min(scale, sqrt(2_000_000 / max(1, bounds.width * bounds.height))))
         let nextPDFVersion = pdfMode == .vector ? 0 : PDFRasterCache.shared.version(page: page, package: package)
-        if self.token != token || self.page != page || self.bounds != bounds || self.scale != limitedScale || self.hiddenIDs != hiddenIDs || self.hiddenTextID != hiddenTextID || self.pdfVersion != nextPDFVersion || self.pdfMode != pdfMode {
-            self.token = token; self.page = page; self.bounds = bounds; self.scale = limitedScale
+        if self.package != package || self.token != token || self.page?.hasSamePaperContent(as: page) != true || self.bounds != bounds || self.scale != limitedScale || self.hiddenIDs != hiddenIDs || self.hiddenTextID != hiddenTextID || self.pdfVersion != nextPDFVersion || self.pdfMode != pdfMode {
+            self.package = package; self.token = token; self.page = page; self.bounds = bounds; self.scale = limitedScale
             self.hiddenIDs = hiddenIDs; self.hiddenTextID = hiddenTextID; builds += 1
             self.pdfVersion = nextPDFVersion; self.pdfMode = pdfMode
             let format = UIGraphicsImageRendererFormat(); format.scale = limitedScale

@@ -13,7 +13,8 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
     private var snapEngine: SnapEngine?
     private var lastSnappedRotation: Double?
     private var inkDrag: InkHandleDrag?
-    private var inkPreview: UIImage?
+    private var inkPreview: InkMotionPreview?
+    private let inkOutline = CAShapeLayer()
     private var inkBox: CGRect?
     private var rotationBelow = false
     var isInteracting: Bool { draft != nil || inkDrag != nil }
@@ -21,6 +22,8 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
     init(host: CanvasHost, model: EditorViewModel) {
         self.host = host; self.model = model; super.init(frame: .zero)
         backgroundColor = .clear; isOpaque = false
+        inkOutline.fillColor = nil; inkOutline.strokeColor = UIColor.systemTeal.cgColor
+        inkOutline.lineWidth = 2; layer.addSublayer(inkOutline)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(editVertex(_:)))
         press.delegate = self; addGestureRecognizer(press)
     }
@@ -42,6 +45,13 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
                     (.end, CGPoint(x: box.maxX, y: box.midY)),
                     (.rotation, CGPoint(x: box.midX, y: rotationBelow ? box.maxY : box.minY))
                 ]
+                let path = UIBezierPath(rect: box)
+                path.apply(transform)
+                let zoom = host.canvas.zoomScale
+                path.apply(CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: host.surface.frame.minX, ty: host.surface.frame.minY))
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                inkOutline.path = path.cgPath
+                CATransaction.commit()
                 place(points.map { handle, location in
                     var at = location.applying(transform)
                     if handle == .rotation {
@@ -76,7 +86,14 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
             button.bounds = CGRect(origin: .zero, size: size)
             button.center = point
         }
-        setNeedsDisplay()
+        if !ink { setNeedsDisplay() }
+    }
+    func followTranslation(dx: CGFloat, dy: CGFloat) {
+        guard let host else { return }
+        let zoom = host.canvas.zoomScale
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.sublayerTransform = CATransform3DMakeTranslation(dx * zoom, dy * zoom, 0)
+        CATransaction.commit()
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard !isHidden else { return false }
@@ -94,18 +111,6 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
         return super.hitTest(point, with: event)
     }
     override func draw(_ rect: CGRect) {
-        if let box = inkBox, let host, let context = UIGraphicsGetCurrentContext() {
-            context.saveGState()
-            context.translateBy(x: host.surface.frame.minX, y: host.surface.frame.minY)
-            let zoom = max(0.05, host.canvas.zoomScale)
-            context.scaleBy(x: zoom, y: zoom)
-            context.concatenate(inkDrag?.transform ?? .identity)
-            inkPreview?.draw(in: box)
-            context.setLineWidth(2 / (zoom * (inkDrag?.scale ?? 1)))
-            context.setStrokeColor(UIColor.systemTeal.cgColor); context.stroke(box)
-            context.restoreGState()
-            return
-        }
         guard let draft, let host, let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState(); context.translateBy(x: host.surface.frame.minX, y: host.surface.frame.minY)
         context.scaleBy(x: host.canvas.zoomScale, y: host.canvas.zoomScale)
@@ -175,13 +180,10 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
                 start: CGPoint(x: point.x - delta.x, y: point.y - delta.y))
             model.cancelMaintenance(); model.movingObjects = true
             host.canvas.panGestureRecognizer.isEnabled = false
-            let indices = model.selectedStrokeIndices
-            let strokes = model.canvas.drawing.strokes.enumerated().compactMap { indices?.contains($0.offset) == false ? nil : $0.element }
-            let pixelScale = min(host.canvas.zoomScale * host.traitCollection.displayScale, sqrt(1_500_000 / max(1, box.width * box.height)))
-            inkPreview = PaperInk.selectionPreview(PKDrawing(strokes: strokes), from: box, scale: pixelScale)
+            inkPreview = InkMotionPreview(host: host, model: model, box: box, ids: model.selectedIDs)
         }
         guard var drag = inkDrag else { return }
-        drag.move(to: point); inkDrag = drag; update()
+        drag.move(to: point); inkDrag = drag; inkPreview?.apply(drag.transform); update()
         if gesture.state == .ended {
             reset()
             if drag.scale != 1 || drag.radians != 0 {
@@ -248,8 +250,13 @@ final class ShapeHandlesOverlay: UIView, UIGestureRecognizerDelegate {
         }
     }
     func reset() {
+        guard inkDrag != nil || inkBox != nil || draft != nil || source != nil || !isHidden else { return }
         if inkDrag != nil { model?.movingObjects = false }
+        inkPreview?.remove()
         inkDrag = nil; inkPreview = nil; inkBox = nil
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        inkOutline.path = nil; layer.sublayerTransform = CATransform3DIdentity
+        CATransaction.commit()
         if draft != nil {
             model?.movingObjects = false
             host?.diagramPreview?.reset()

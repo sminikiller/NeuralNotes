@@ -17,6 +17,19 @@ enum VectorInkRenderer {
             let opacity = points.map(\.opacity).reduce(CGFloat(0), +) / CGFloat(points.count)
             context.setBlendMode(stroke.ink.inkType == .marker ? .multiply : .normal)
             context.setAlpha(min(1, max(0, color.cgColor.alpha * opacity)))
+            // The custom highlighter uses a round, constant-width nib. One
+            // stroked path composites it once even when it crosses itself.
+            if stroke.ink.inkType == .marker, let first = points.first, points.count > 1,
+               first.size.width > 0, points.contains(where: { $0.location != first.location }),
+               points.allSatisfy({ abs($0.size.width - first.size.width) < 0.001 && abs($0.size.height - first.size.width) < 0.001 }) {
+                context.setLineCap(.round); context.setLineJoin(.round)
+                context.setLineWidth(first.size.width)
+                context.setStrokeColor(color.withAlphaComponent(1).cgColor)
+                context.beginPath(); context.move(to: first.location)
+                for point in points.dropFirst() { context.addLine(to: point.location) }
+                context.strokePath(); context.restoreGState()
+                continue
+            }
             context.beginTransparencyLayer(auxiliaryInfo: nil)
             // Composite a whole stroke once. Overlapping disks/segments inside
             // the group must not multiply against one another.

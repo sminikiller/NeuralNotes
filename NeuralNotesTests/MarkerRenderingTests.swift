@@ -145,12 +145,12 @@ final class MarkerRenderingTests: XCTestCase {
         let preview = renderer.image { item in cache.drawLiveMarker(page: page, baseline: PKDrawing(), token: token, footprint: path,
             color: color, package: root, bounds: bounds, scale: 1, in: item.cgContext) }
         let controls = [CGPoint(x: 30, y: 67.5), CGPoint(x: 260, y: 67.5)].enumerated().map { i, point in
-            PKStrokePoint(location: point, timeOffset: Double(i) * 0.1, size: .init(width: 35, height: 35), opacity: 0.25, force: 1, azimuth: 0, altitude: .pi / 2)
+            PKStrokePoint(location: point, timeOffset: Double(i) * 0.1, size: .init(width: 35, height: 35), opacity: 0.60, force: 1, azimuth: 0, altitude: .pi / 2)
         }
         let drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.marker, color: color), path: PKStrokePath(controlPoints: controls, creationDate: Date()))])
         let free = renderer.image { item in PageRenderer.draw(page, package: root, in: item.cgContext); LegibleInkRenderer.draw(drawing, in: item.cgContext, bounds: bounds, scale: 1) }
         var mark = PDFMarkup(kind: .highlight, x: 30, y: 50, width: 230, height: 35, text: "Energia")
-        mark.wordHighlight = true; mark.color = .yellow; mark.opacity = 0.25; page.pdfMarkups = [mark]
+        mark.wordHighlight = true; mark.color = .yellow; mark.opacity = 0.60; page.pdfMarkups = [mark]
         let words = renderer.image { PageRenderer.draw(page, package: root, in: $0.cgContext) }
         func pixel(_ image: UIImage) throws -> [UInt8] {
             let source = try XCTUnwrap(image.cgImage?.cropping(to: CGRect(x: 200, y: 65, width: 1, height: 1)))
@@ -166,6 +166,7 @@ final class MarkerRenderingTests: XCTestCase {
             XCTAssertEqual(Double(liveColor[channel]), Double(freeColor[channel]), accuracy: 2)
             XCTAssertEqual(Double(wordColor[channel]), Double(freeColor[channel]), accuracy: 2)
         }
+        XCTAssertLessThan(liveColor[2], 135, "Yellow must be visibly stronger than the old 25% tint")
         let blackBefore = pixelCount(try XCTUnwrap(words.cgImage), white: false)
         XCTAssertGreaterThan(blackBefore, 100)
         // Black glyphs are preserved in both preview and saved freehand pixels.

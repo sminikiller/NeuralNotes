@@ -46,7 +46,10 @@ final class ZoomNavigator: UIView {
     }
     func update(_ host: CanvasHost) {
         self.host = host
-        guard let model = host.model, model.showZoomNavigator, let page = model.page else { isHidden = true; return }
+        guard let model = host.model, model.showZoomNavigator, let page = model.page else {
+            if !isHidden { resetForPageChange(); isHidden = true }
+            return
+        }
         isHidden = false
         let width: CGFloat = 146, height = min(210, width * page.height / page.width)
         frame = CGRect(x: max(4, host.bounds.width - width - 24), y: max(12, host.bounds.height - height - 64), width: width + 16, height: height + 40)
@@ -59,6 +62,11 @@ final class ZoomNavigator: UIView {
             let drawing = host.canvas.drawing, owner = model.activeLayerID, workspace = model.workspace
             imageTask = Task { [weak self] in
                 do {
+                    try await Task.sleep(for: .milliseconds(120))
+                    guard let host = self?.host, host.model?.hasActiveStroke == false else {
+                        if self?.generation == key { self?.generation = "" }
+                        return
+                    }
                     let image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: owner,
                         workspace: workspace, maxDimension: 400, pdfMode: .preview)
                     guard !Task.isCancelled, let self, self.generation == key else { return }
@@ -67,11 +75,13 @@ final class ZoomNavigator: UIView {
             }
         }
         let visible = host.surface.convert(host.bounds, from: host).intersection(CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         if visible.isNull { viewport.path = nil }
         else {
             let scaleX = width / page.width, scaleY = height / page.height
             viewport.path = UIBezierPath(rect: CGRect(x: visible.minX * scaleX, y: visible.minY * scaleY, width: visible.width * scaleX, height: visible.height * scaleY)).cgPath
         }
-        host.bringSubviewToFront(self)
+        CATransaction.commit()
+        if host.subviews.last !== self { host.bringSubviewToFront(self) }
     }
 }

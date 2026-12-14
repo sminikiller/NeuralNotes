@@ -17,8 +17,8 @@ public enum WordHighlights {
         }
     }
     public static func appending(words: [PageWord], indices: [Int], to existing: [PDFMarkup],
-                                 color: InkColor, width: Double, height: Double) throws -> [PDFMarkup] {
-        guard color.isValid, width.isFinite, height.isFinite, width > 0, height > 0 else { return existing }
+                                 color: InkColor, width: Double, height: Double, opacity: Double = WritingOptions.defaultMarkerOpacity) throws -> [PDFMarkup] {
+        guard (0.1...1).contains(opacity), color.isValid, width.isFinite, height.isFinite, width > 0, height > 0 else { return existing }
         var result = existing
         var seen = Set(existing.filter { $0.wordHighlight == true }.map(Key.init))
         var ids = Set(existing.map(\.id))
@@ -29,7 +29,7 @@ public enum WordHighlights {
             let rect = raw.insetBy(dx: -1.5, dy: -1.5).intersection(page)
             guard !rect.isNull, !rect.isEmpty, [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite) else { continue }
             var mark = PDFMarkup(kind: .highlight, x: rect.minX, y: rect.minY, width: rect.width, height: rect.height, text: words[i].text)
-            mark.wordHighlight = true; mark.color = color; mark.opacity = 0.25
+            mark.wordHighlight = true; mark.color = color; mark.opacity = opacity
             guard seen.insert(Key(mark)).inserted else { continue }
             guard result.count < 20_000 else { throw Failure.limit }
             while ids.contains(mark.id) { mark.id = UUID() }

@@ -52,7 +52,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         guard let model, (!model.zoomWritingOpen || zoomWritingInput), model.hasLease, model.canEditActiveLayer, !model.loading, !model.navigating, model.editingTextID == nil else { return false }
         if model.audio?.replayInk == true && model.audio?.playingSessionID != nil { return false }
         if zoomWritingInput { return (model.markerCustomInput || model.tool == .eraser) && (touch.type == .pencil || (model.fingerDrawing && touch.type == .direct)) }
-        let enabled = model.tool == .shape || model.markerCustomInput || (model.tool == .eraser) || ((model.tool == .pen || model.tool == .marker) && (model.rulerActive || model.protractorActive || model.recognitionMode != .off))
+        let enabled = (model.tool == .pen && host?.markerReadability.isHidden == false) || model.tool == .shape || model.markerCustomInput || (model.tool == .eraser) || ((model.tool == .pen || model.tool == .marker) && (model.rulerActive || model.protractorActive || model.recognitionMode != .off))
         return enabled && (touch.type == .pencil || (touch.type == .direct && (model.fingerDrawing || model.tool == .shape)))
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -77,6 +77,9 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         }
         if model.markerCustomInput {
             wordSession = MarkerWordSession(host: host, model: model); wordSession?.move([at]); return
+        }
+        if model.tool == .pen, !model.rulerActive, !model.protractorActive {
+            host.markerReadability.beginPen(at: at, width: model.thickness)
         }
         var connections: [StrokeSample] = []
         if model.tool == .shape, model.shapeKind == .line || model.shapeKind == .arrow {
@@ -130,6 +133,10 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
             if let sample = samples.last { resizeHeldLine(to: sample, page: page, zoom: host.canvas.zoomScale) }
             return
         }
+        if model.tool == .pen {
+            host.markerReadability.revealPen(samples)
+            if model.recognitionMode == .off { return }
+        }
         for raw in samples {
             let p = CGPoint(x: max(0, min(CGFloat(page.width), raw.x)), y: max(0, min(CGFloat(page.height), raw.y)))
             points.append(StrokeSample(x: Double(p.x), y: Double(p.y)))
@@ -173,7 +180,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
                 let width = model.tool == .marker ? model.markerWidth : model.thickness
                 let controls = points.enumerated().map { index, point in
                     PKStrokePoint(location: CGPoint(x: point.x, y: point.y), timeOffset: Double(index) * 0.01,
-                        size: CGSize(width: width, height: width), opacity: model.tool == .marker ? 0.25 : 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                        size: CGSize(width: width, height: width), opacity: model.tool == .marker ? model.writingOptions.effectiveMarkerOpacity : 1, force: 1, azimuth: 0, altitude: .pi / 2)
                 }
                 if controls.count > 1 {
                     let ink = PKInk(model.tool == .marker ? .marker : model.writingOptions.pen.native, color: PaperInk.color(model.ink))
@@ -197,6 +204,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
             }
             cancel(); return
         }
+        host?.markerReadability.endPen()
         if cancelled { model.pendingHeldShape = nil; model.pendingShapeRecognition = nil; finishPreview() }
         else if held {
             // The final PencilKit drawing arrives separately. The model keeps
@@ -213,6 +221,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
               !held, model.recognitionMode == .hold, !model.rulerActive, model.tool == .pen || model.tool == .marker,
               let result = ShapeRecognizer.recognize(points, enabled: model.tool == .marker ? [.line] : model.shapePreferences.kinds) else { return }
         let kind = result.shape.kind
+        host.markerReadability.endPen()
         held = true; model.pendingHeldShape = (page.id, kind, points); model.pendingShapeRecognition = result
         if kind == .line, let a = result.shape.start, let b = result.shape.end, let last = points.last {
             let shape = result.shape
@@ -299,7 +308,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         converted.apply(transform)
         preview.path = converted.cgPath; preview.strokeColor = PaperInk.color(model.ink).cgColor
         preview.lineWidth = CGFloat(model.tool == .marker ? model.markerWidth : model.thickness) * host.canvas.zoomScale
-        preview.opacity = model.tool == .marker ? 0.25 : 1
+        preview.opacity = model.tool == .marker ? Float(model.writingOptions.effectiveMarkerOpacity) : 1
         if preview.superlayer == nil { host.layer.addSublayer(preview) }
     }
     func finishPreview() {
@@ -315,6 +324,7 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         host?.canvas.removeGestureRecognizer(monitor)
     }
     func cancel() {
+        host?.markerReadability.endPen()
         if let session = rectangleMarkerSession { rectangleMarkerSession = nil; session.finish(cancelled: true) }
         if let session = protractorSession { protractorSession = nil; session.finish(cancelled: true) }
         if let session = wordSession { wordSession = nil; session.finish(cancelled: true) }

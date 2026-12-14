@@ -258,10 +258,16 @@ final class ContinuousCanvasFlow {
                 let drawing = try bytes.map { try PKDrawing(data: $0) } ?? PKDrawing()
                 await PDFRasterCache.shared.preparePreview(page: page, package: workspace.package)
                 try Task.checkCancellation()
+                // Let the active Pencil finish before composing an offscreen neighbour.
+                for _ in 0..<12 {
+                    guard self.model?.hasActiveStroke == true else { break }
+                    try await Task.sleep(for: .milliseconds(40))
+                }
                 let image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: CGFloat(PreviewBudget.previewDimension), pdfMode: .preview)
                 try Task.checkCancellation()
                 guard self.tokens[page.id] == token,
-                      self.model?.pages.first(where: { $0.id == page.id }) == page else { return }
+                      let index = self.pageIndices[page.id], let model = self.model,
+                      model.pages.indices.contains(index), model.pages[index] == page else { return }
                 let imageCost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
                 let points = drawing.strokes.reduce(0) { $0 + $1.path.count }
                 let keep = PreviewBudget.canRetainDrawing(encodedBytes: bytes?.count ?? 0, controlPoints: points, imageBytes: imageCost)

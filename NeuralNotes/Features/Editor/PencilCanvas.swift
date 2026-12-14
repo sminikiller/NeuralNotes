@@ -8,8 +8,8 @@ final class CanvasHost: UIView {
     override var keyCommands: [UIKeyCommand]? { editorKeyCommands }
     override func didMoveToWindow() { super.didMoveToWindow(); if window != nil, model?.editingTextID == nil { becomeFirstResponder() } }
     let surface = PageSurfaceView()
-    let paperDetail = VisiblePaperDetail()
-    let emptyInkCover = VisiblePaperDetail()
+    private(set) var paperDetail = VisiblePaperDetail()
+    private(set) var emptyInkCover = VisiblePaperDetail()
     let foregroundObjects = ForegroundObjectsView()
     let layeredScene = LayerSceneView()
     let handwritingPreview = HandwritingPreview()
@@ -217,13 +217,18 @@ final class CanvasHost: UIView {
             // The cover already renders the visible PDF/text at screen resolution.
             paperDetail.isHidden = true; paperDetail.layer.contents = nil
         } else {
-            let covered = !emptyInkCover.isHidden
+            guard !emptyInkCover.isHidden else { return }
+            // Reuse the already painted cover behind native ink. Re-rendering a
+            // photograph or a PDF here would stall the first Pencil sample.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            let previous = paperDetail
+            paperDetail = emptyInkCover
+            emptyInkCover = previous
             emptyInkCover.resetForPageChange()
-            // The first native stroke removes the cover immediately. Restore
-            // its detailed background in the same callback, not at the next
-            // SwiftUI layout/save; otherwise the PDF briefly falls back to the
-            // low-resolution whole-page preview while the user keeps writing.
-            if covered { paperDetail.update(from: self); paperDetail.setNeedsDisplay() }
+            insertSubview(paperDetail, belowSubview: canvas)
+            insertSubview(emptyInkCover, aboveSubview: canvas)
+            paperDetail.update(from: self)
+            CATransaction.commit()
         }
     }
 
@@ -402,7 +407,11 @@ struct PencilCanvas: UIViewRepresentable {
         weak var host: CanvasHost?
         var lastFitRequest = 0
         init(model: EditorViewModel) { self.model = model }
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { model.drawingChanged() }
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard canvasView === model.canvas else { return }
+            let start = model.tool == .pen ? model.inkGestureBaseline?.strokes.count : nil
+            model.drawingChanged(penStart: start)
+        }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { model.strokeBegan() }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { model.strokeEnded() }
         func scrollViewDidZoom(_ scrollView: UIScrollView) {

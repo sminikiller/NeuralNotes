@@ -9,12 +9,12 @@ enum PageRenderer {
         drawMarkups((page.pdfMarkups ?? []).filter { $0.wordHighlight != true }, in: context)
         let objects = ObjectLookup(page), above = Set(page.aboveInkObjects ?? [])
         for id in page.orderedObjectIDs where objects.shapes[id]?.rectangularMarker != true && !above.contains(id) && id != hidingObjectID && !hidingObjectIDs.contains(id) {
-            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID)
+            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID, displayOnly: pdfMode != .vector)
         }
         // Photo/scanned words stay over their opaque image, under native pen.
         drawMarkups((page.pdfMarkups ?? []).filter { $0.wordHighlight == true }, in: context)
         for id in page.orderedObjectIDs where objects.shapes[id]?.rectangularMarker == true && !above.contains(id) && id != hidingObjectID && !hidingObjectIDs.contains(id) {
-            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID)
+            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID, displayOnly: pdfMode != .vector)
         }
     }
     static func drawPaper(_ page: PageSnapshot, package: URL, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
@@ -81,14 +81,14 @@ enum PageRenderer {
     }
     /// Draw selected objects with the original page's connector targets and
     /// paper tone, but without drawing its paper, PDF or other objects.
-    static func drawSelected(_ ids: Set<UUID>, foreground: Bool, page: PageSnapshot, package: URL, in context: CGContext) {
+    static func drawSelected(_ ids: Set<UUID>, foreground: Bool, page: PageSnapshot, package: URL, in context: CGContext, displayOnly: Bool = false) {
         let objects = ObjectLookup(page), above = Set(page.aboveInkObjects ?? [])
         for id in page.orderedObjectIDs where ids.contains(id) && above.contains(id) == foreground && (foreground || objects.shapes[id]?.rectangularMarker != true) {
-            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: nil)
+            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: nil, displayOnly: displayOnly)
         }
         if !foreground {
             for id in page.orderedObjectIDs where ids.contains(id) && !above.contains(id) && objects.shapes[id]?.rectangularMarker == true {
-                drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: nil)
+                drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: nil, displayOnly: displayOnly)
             }
         }
         if foreground { drawTapes((page.tapes ?? []).filter { ids.contains($0.id) }, in: context) }
@@ -140,8 +140,8 @@ enum PageRenderer {
             diagramObjects = connectors.isEmpty ? [:] : DiagramObjects.make(page)
         }
     }
-    private static func drawObject(_ id: UUID, objects: ObjectLookup, page: PageSnapshot, package: URL, context: CGContext, hidingTextID: UUID?) {
-        if let image = objects.images[id] { ElementRendering.drawImage(image, package: package, context: context) }
+    private static func drawObject(_ id: UUID, objects: ObjectLookup, page: PageSnapshot, package: URL, context: CGContext, hidingTextID: UUID?, displayOnly: Bool = false) {
+        if let image = objects.images[id] { ElementRendering.drawImage(image, package: package, context: context, displayOnly: displayOnly) }
         else if let shape = objects.shapes[id] { ElementRendering.drawShape(shape, context: context, page: page) }
         else if let connector = objects.connectors[id] { ConnectorRendering.draw(connector, objects: objects.diagramObjects, page: page, context: context) }
         else if let text = objects.texts[id] {

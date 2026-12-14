@@ -1,5 +1,6 @@
 import UIKit
 import CoreGraphics
+import ImageIO
 import NeuralNotesCore
 
 /// Immutable source PDFs are shared by paper rendering; images are bounded by cost.
@@ -35,6 +36,38 @@ final class DocumentRenderCache {
         guard let value = PhotoPerspective.render(image, adjustment: edit), let cut = value.cgImage else { return nil }
         crops.setObject(value, forKey: key, cost: cut.width * cut.height * 4)
         return value
+    }
+    /// Display only. Quantized sizes prevent one cached image for every pinch
+    /// position. Full-resolution exports continue through croppedImage.
+    func displayImage(_ url: URL, edit: PhotoAdjustment, pixels: CGFloat) -> UIImage? {
+        guard pixels.isFinite, pixels > 0 else { return nil }
+        let limit = [320, 640, 1024, 1536, 2048, 3072].first { CGFloat($0) >= pixels } ?? 3072
+        let plain = edit.crop == .full && edit.perspective == nil && edit.quarterTurns == 0 && !edit.enhanced
+        let suffix: String
+        if plain { suffix = "plain" }
+        else {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            guard let encoded = try? encoder.encode(edit) else { return nil }
+            suffix = encoded.base64EncodedString()
+        }
+        let key = "display|\(limit)|\(url.path)|\(suffix)" as NSString
+        if let cached = crops.object(forKey: key) { return cached }
+        let result: UIImage?
+        if plain, let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceCreateThumbnailWithTransform: true,
+               kCGImageSourceShouldCacheImmediately: true,
+               kCGImageSourceThumbnailMaxPixelSize: limit
+           ] as CFDictionary) {
+            result = UIImage(cgImage: thumbnail)
+        } else {
+            guard let original = image(url) else { return nil }
+            result = PhotoPerspective.render(original, adjustment: edit, maxDimension: CGFloat(limit))
+        }
+        guard let result, let cg = result.cgImage else { return nil }
+        crops.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return result
     }
     func clear() { pdfs.removeAllObjects(); images.removeAllObjects(); crops.removeAllObjects(); PDFRasterCache.shared.clear(); DiagramObjects.clear(); DiagramLabels.clear() }
 }

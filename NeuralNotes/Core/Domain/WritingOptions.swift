@@ -26,6 +26,10 @@ public struct WritingOptions: Codable, Equatable, Sendable {
     public var markerOnly = false
     public var returnToPen = false
     public var presets: [PenPreset] = []
+    /// Existing highlights keep the opacity stored with each stroke or mark.
+    public static let defaultMarkerOpacity = 0.60
+    public var markerOpacity: Double?
+    public var effectiveMarkerOpacity: Double { markerOpacity ?? Self.defaultMarkerOpacity }
     public var markerWidth: Double?
     public var markerRecentWidths: [Double]?
     public var markerSnapWords: Bool?
@@ -40,6 +44,7 @@ public struct WritingOptions: Codable, Equatable, Sendable {
     public init() { }
     public var isValid: Bool {
         eraserWidth.isFinite && (4...100).contains(eraserWidth) && presets.count <= 5 && presets.allSatisfy(\.isValid) &&
+        (0.1...1).contains(effectiveMarkerOpacity) &&
         markerWidth.map { $0.isFinite && (1...80).contains($0) } != false &&
         (markerRecentWidths?.count ?? 0) <= 3 && (markerRecentWidths ?? []).allSatisfy { $0.isFinite && (1...80).contains($0) }
     }

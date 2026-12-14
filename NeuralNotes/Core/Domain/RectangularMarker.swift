@@ -9,11 +9,11 @@ public enum MarkerInputMode: String, CaseIterable, Codable, Sendable {
 }
 
 public enum RectangularMarker {
-    public static func make(_ rect: CGRect, color: InkColor) -> ShapeElement? {
-        guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), rect.width >= 1, rect.height >= 1, color.isValid else { return nil }
+    public static func make(_ rect: CGRect, color: InkColor, opacity: Double = WritingOptions.defaultMarkerOpacity) -> ShapeElement? {
+        guard (0.1...1).contains(opacity), [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), rect.width >= 1, rect.height >= 1, color.isValid else { return nil }
         var value = ShapeElement(kind: .rectangle, x: rect.minX, y: rect.minY, width: rect.width, height: rect.height,
             red: color.red, green: color.green, blue: color.blue, lineWidth: 1)
-        value.rectangularMarker = true; value.fill = color; value.fillOpacity = 0.25; value.strokeOpacity = 0; value.cornerRadius = 0
+        value.rectangularMarker = true; value.fill = color; value.fillOpacity = opacity; value.strokeOpacity = 0; value.cornerRadius = 0
         return value
     }
     /// Horizontal line runs, limited to the user's dragged rectangle. Independent

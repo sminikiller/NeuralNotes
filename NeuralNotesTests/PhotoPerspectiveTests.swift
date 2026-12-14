@@ -39,6 +39,27 @@ final class PhotoPerspectiveTests: XCTestCase {
         XCTAssertEqual(correction.size.width, expected.width, accuracy: 2)
         XCTAssertEqual(correction.size.height, expected.height, accuracy: 2)
     }
+    @MainActor func testDisplaySizeBucketsReuseDownsampledPhotosAndNeverReplaceTheOriginal() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 960), format: format).image { _ in
+            fixture().draw(in: CGRect(x: 0, y: 0, width: 1600, height: 960))
+        }
+        let original = try XCTUnwrap(image.pngData()); try original.write(to: file)
+        let cache = DocumentRenderCache()
+        let preview = try XCTUnwrap(cache.displayImage(file, edit: .init(), pixels: 220))
+        XCTAssertEqual(preview.size.width, 320)
+        XCTAssertTrue(preview === cache.displayImage(file, edit: .init(), pixels: 310))
+        let detail = try XCTUnwrap(cache.displayImage(file, edit: .init(), pixels: 800))
+        XCTAssertEqual(detail.size.width, 1024)
+        let crop = NormalizedCrop(x: 0, y: 0, width: 1, height: 0.4)
+        let adjusted = try XCTUnwrap(cache.displayImage(file, edit: .init(crop: crop), pixels: 220))
+        let red = try rgb(adjusted)
+        XCTAssertGreaterThan(red[0], 220); XCTAssertLessThan(red[2], 30)
+        XCTAssertEqual(cache.croppedImage(file, crop: .full)?.size.width, 1600)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
     @MainActor func testCacheIncludesEveryAdjustmentAndSourceIsNeverOverwritten() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
         defer { try? FileManager.default.removeItem(at: file) }

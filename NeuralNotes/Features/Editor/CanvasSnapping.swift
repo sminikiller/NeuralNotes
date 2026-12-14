@@ -47,6 +47,11 @@ final class SnapGuidesView: UIView {
     }
     required init?(coder: NSCoder) { nil }
     func show(_ values: [SnapGuide]) {
+        guard !values.isEmpty || !guides.isEmpty else { return }
+        if values == guides, frame == host?.bounds, !values.isEmpty {
+            // The same guide can move while zooming. Keep it current then.
+            if let host, !host.canvas.isZooming, !host.canvas.isDragging, !host.canvas.isDecelerating { return }
+        }
         guides = values; frame = host?.bounds ?? .zero; setNeedsDisplay()
     }
     override func draw(_ rect: CGRect) {

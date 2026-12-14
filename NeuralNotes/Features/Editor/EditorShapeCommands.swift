@@ -86,7 +86,7 @@ extension EditorViewModel {
         defer { pendingHeldShape = nil; pendingShapeRecognition = nil; pendingAutomaticRecognition = false }
         guard recognitionMode != .off, tool == .pen || tool == .marker,
               let held = pendingHeldShape, held.page == page?.id, let bytes = editBeforeGesture?.drawing,
-              let previous = try? PKDrawing(data: bytes), canvas.drawing.strokes.count == previous.strokes.count + 1,
+              let previous = inkGestureBaseline ?? (try? PKDrawing(data: bytes)), canvas.drawing.strokes.count == previous.strokes.count + 1,
               let original = canvas.drawing.strokes.last else { return false }
         if shapePreferences.output == .ink || tool == .marker {
             let oldSignature = EditorInkSignatures.make(canvas.drawing).last

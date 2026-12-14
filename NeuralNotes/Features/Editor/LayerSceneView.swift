@@ -249,7 +249,7 @@ final class LayerSceneView: UIView {
                 scene.under?.draw(in: target, bounds: scene.bounds)
                 inkCache.drawMarkers(in: target)
                 if let marker, let color {
-                    target.saveGState(); target.setBlendMode(.multiply); target.setAlpha(0.25)
+                    target.saveGState(); target.setBlendMode(.multiply); target.setAlpha(color.cgColor.alpha)
                     target.setFillColor(color.withAlphaComponent(1).cgColor); target.addPath(marker); target.fillPath(); target.restoreGState()
                 }
                 inkCache.drawPens(in: target)

@@ -9,13 +9,15 @@ final class RectangularMarkerSession {
     private let page: PageSnapshot, before: PKDrawing, color: InkColor, start: CGPoint
     private let preview: LiveMarkerPreview
     private let snap: Bool
+    private let opacity: Double
     private var rectangles: [CGRect] = []
     init?(host: CanvasHost, model: EditorViewModel, at point: CGPoint) {
         guard model.canEditActiveLayer, let page = model.page else { return nil }
         self.host = host; self.model = model; self.page = page; self.before = model.canvas.drawing
+        opacity = model.writingOptions.effectiveMarkerOpacity
         start = point; color = InkColor(model.ink)
         snap = page.pdfFile != nil && model.writingOptions.rectangleSnapLines == true
-        preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: PaperInk.color(model.ink))
+        preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: PaperInk.color(model.ink), opacity: opacity)
         model.strokeBegan(); model.drawingShape = true
     }
     func move(_ points: [CGPoint]) {
@@ -34,7 +36,7 @@ final class RectangularMarkerSession {
         guard let model, model.page?.id == page.id else { return }
         model.cancelGuidedInk(before)
         guard !cancelled, !rectangles.isEmpty else { return }
-        var shapes = rectangles.compactMap { RectangularMarker.make($0, color: color) }
+        var shapes = rectangles.compactMap { RectangularMarker.make($0, color: color, opacity: opacity) }
         if let anchor = model.audio?.recordingAnchor {
             for i in shapes.indices { shapes[i].audioAnchor = StrokeAnchor(signature: "shape:\(shapes[i].id)", audioSessionID: anchor.0, seconds: anchor.1) }
         }

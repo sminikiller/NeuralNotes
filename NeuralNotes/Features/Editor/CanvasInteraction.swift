@@ -11,6 +11,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     /// Words under a Lens stroke, highlighted like a marker while the stroke goes on.
     private let wordHighlight = CAShapeLayer()
     /// The picture of the object being dragged.
+    private var inkMotion: InkMotionPreview?
     private var dragPreview: CALayer?
     private var previewGroup = Set<UUID>()
     private var before: EditorContentState?
@@ -107,6 +108,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     func resetForPageChange() {
         rotateTextButton.isHidden = true
         host?.diagramPreview?.reset()
+        inkMotion?.remove(); inkMotion = nil
         dragPreview?.removeFromSuperlayer(); dragPreview = nil; previewGroup.removeAll()
         for layer in [outline, handle, marquee, wordHighlight] {
             layer.path = nil; layer.setAffineTransform(.identity)
@@ -279,7 +281,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         let point = gesture.location(in: host.surface)
         if gesture.state == .began { beginPan(at: point, page: page, host: host, model: model) }
         if gesture.state == .cancelled || gesture.state == .failed {
-            if let before { model.page = before.page; if let data = before.drawing, let restored = try? PKDrawing(data: data) { model.canvas.drawing = restored } }
+            if inkMotion == nil, dragPreview == nil, let before { model.page = before.page; if let data = before.drawing, let restored = try? PKDrawing(data: data) { model.canvas.drawing = restored } }
             endPreview(host: host)
             host.diagramPreview?.reset()
             model.movingObjects = false; marquee.path = nil; wordHighlight.path = nil
@@ -307,8 +309,11 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             model.lensPick = nil
             if !PageWordIndex.shared.isReady(page) { model.prepareLensWords() }
         }
-        if model.tool != .lens && ((!model.selectRectangle && !model.selectFreehand) || hit(point).map { model.selectedIDs.contains($0) || ($0 == inkID && model.selectionIncludesInk) } == true) {
-            if let id = hit(point), id != inkID, !model.selectedIDs.contains(id) { model.selectedObjectID = id }
+        // Drag selected ink as one item, even when it overlaps a photo. Keep tap hit-testing independent.
+        let onInk = model.selectionIncludesInk && model.selectedInkBounds.contains(point)
+        let touched = model.tool == .lens ? nil : (onInk ? inkID : hit(point))
+        if model.tool != .lens && ((!model.selectRectangle && !model.selectFreehand) || touched.map { model.selectedIDs.contains($0) || ($0 == inkID && model.selectionIncludesInk) } == true) {
+            if let id = touched, id != inkID, !model.selectedIDs.contains(id) { model.selectedObjectID = id }
             model.selectedIDs = page.includingInternalConnectors(model.selectedIDs)
             for id in model.selectedIDs { original[id] = objectRect(id, visual: false) }
             if model.selectionIncludesInk { original[inkID] = model.selectedInkBounds }
@@ -320,13 +325,19 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
                 if let id = original.keys.first, page.texts.first(where: { $0.id == id })?.lensNote?.isCollapsed == true { resizing = false }
             } else { resizing = false }
         }
-        // One object moving: a picture of it follows the finger and the page changes once, on release.
-        let previewIDs = Set(original.keys)
-        if !previewIDs.isEmpty, !model.selectionIncludesInk, previewIDs.allSatisfy({ previewable($0, page: page) }) {
+        guard !original.isEmpty else { return }
+        rotateTextButton.isHidden = true
+        // Connectors have their own live geometry. Never duplicate them in the moving bitmap.
+        let moving = Set(original.keys)
+        host.diagramPreview?.start(page: page, moving: moving)
+        let edges = Set((page.connectors ?? []).map(\.id))
+        let previewIDs = moving.subtracting(edges).subtracting([inkID])
+        if original[inkID] != nil {
+            inkMotion = InkMotionPreview(host: host, model: model, box: model.selectionBounds, ids: previewIDs)
+        } else if !previewIDs.isEmpty {
             startPreview(previewIDs, page: page, host: host)
         }
         snapEngine = model.snapEngine(excluding: model.selectedIDs)
-        if !original.isEmpty { host.diagramPreview?.start(page: page, moving: Set(original.keys)) }
         originalVisualBounds = original.keys.compactMap { $0 == inkID ? original[$0] : objectRect($0) }.reduce(nil as CGRect?) { $0?.union($1) ?? $1 }
     }
 
@@ -403,8 +414,9 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             return !model.selectFreehand || selection.contains(CGPoint(x: frame.midX, y: frame.midY))
         }
         model.selectedIDs = model.multiSelection ? model.selectedIDs.union(ids) : Set(ids)
-        let strokes = Set(model.canvas.drawing.strokes.indices.filter { index in
-            let stroke = model.canvas.drawing.strokes[index]
+        let native = model.canvas.drawing.strokes
+        let strokes = Set(native.indices.filter { index in
+            let stroke = native[index]
             guard stroke.renderBounds.intersects(box) else { return false }
             return !model.selectFreehand || stroke.path.interpolatedPoints(by: .distance(8)).contains { selection.contains($0.location.applying(stroke.transform)) }
         })
@@ -451,6 +463,11 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             host.snapGuides?.show(guides)
         }
         host.diagramPreview?.updateMoving(frames: original, dx: dx, dy: dy, resizing: resizing, keepRatio: keepRatio)
+        if let inkMotion, gesture.state != .ended {
+            inkMotion.apply(.init(translationX: dx, y: dy))
+            host.shapeHandles?.followTranslation(dx: dx, dy: dy)
+            return
+        }
         if dragPreview != nil, gesture.state != .ended {
             if resizing, let group {
                 let sx = max(24, group.width + dx) / max(1, group.width)
@@ -503,8 +520,8 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
                 changed.connectors?[i] = edge
             }
         }
-        model.page = changed
-        if dragPreview != nil {
+        if changed != page { model.page = changed }
+        if dragPreview != nil || inkMotion != nil {
             // Show the dropped object at once, before SwiftUI passes the page back.
             host.surface.page = changed
             endPreview(host: host)
@@ -516,21 +533,17 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
                 return PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform.concatenating(transform), mask: stroke.mask, randomSeed: stroke.randomSeed)
             })
         }
-        refresh()
         if gesture.state == .ended {
             host.diagramPreview?.reset()
             model.movingObjects = false; model.drawingChanged()
             var label = resizing ? "Ridimensiona" : "Sposta selezione"
             if movingLensNote != nil { label = "Sposta nota della Lente" }
             model.recordEdit(before, label: label)
+            refresh()
             before = nil; original = [:]; originalDrawing = nil
             snapEngine = nil; originalVisualBounds = nil; host.snapGuides?.show([])
             if movingLensNote != nil { movingLensNote = nil; model.selectedObjectID = nil; model.finishLensSelection(); refresh() }
         }
-    }
-
-    private func previewable(_ id: UUID, page: PageSnapshot) -> Bool {
-        page.texts.contains { $0.id == id } || page.images.contains { $0.id == id } || (page.shapes ?? []).contains { $0.id == id }
     }
 
     private func startPreview(_ ids: Set<UUID>, page: PageSnapshot, host: CanvasHost) {
@@ -547,7 +560,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             context.cgContext.translateBy(x: -box.minX, y: -box.minY)
             host.surface.traitCollection.performAsCurrent {
                 for foreground in [false, true] {
-                    PageRenderer.drawSelected(ids, foreground: foreground, page: page, package: package, in: context.cgContext)
+                    PageRenderer.drawSelected(ids, foreground: foreground, page: page, package: package, in: context.cgContext, displayOnly: true)
                 }
             }
         }
@@ -558,13 +571,14 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         host.layer.addSublayer(layer)
         CATransaction.commit()
         dragPreview = layer
-        if ids.count == 1 { host.surface.hiddenObjectID = ids.first }
+        if ids.count == 1, !(page.tapes ?? []).contains(where: { ids.contains($0.id) }) { host.surface.hiddenObjectID = ids.first }
         else { previewGroup = ids; host.surface.interactionHiddenObjectIDs.formUnion(ids) }
         host.paperDetail.update(from: host); host.updateNativeInkVisibility()
         host.foregroundObjects.update(host); host.lensNotes.update(host)
     }
 
     private func movePreview(dx: Double, dy: Double, host: CanvasHost) {
+        host.shapeHandles?.followTranslation(dx: dx, dy: dy)
         let origin = host.surface.convert(CGPoint.zero, to: host)
         let moved = host.surface.convert(CGPoint(x: dx, y: dy), to: host)
         let shift = CGAffineTransform(translationX: moved.x - origin.x, y: moved.y - origin.y)
@@ -574,7 +588,12 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func endPreview(host: CanvasHost) {
+        if let inkMotion {
+            inkMotion.remove(); self.inkMotion = nil
+            host.shapeHandles?.followTranslation(dx: 0, dy: 0)
+        }
         guard let layer = dragPreview else { return }
+        host.shapeHandles?.followTranslation(dx: 0, dy: 0)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.removeFromSuperlayer(); outline.setAffineTransform(.identity); handle.setAffineTransform(.identity)
         CATransaction.commit()

@@ -177,7 +177,7 @@ final class PDFRasterCacheTests: XCTestCase {
         var highlighted = UIImage()
         for _ in 0..<20 {
             highlighted = renderer.image { output in
-                cache.drawLiveMarker(page: page, baseline: PKDrawing(), token: UUID(), footprint: path, color: .yellow,
+                cache.drawLiveMarker(page: page, baseline: PKDrawing(), token: UUID(), footprint: path, color: .yellow, opacity: 0.25,
                     package: root, bounds: bounds, scale: 2, in: output.cgContext, pdfMode: .interactive)
             }
         }

@@ -24,6 +24,96 @@ final class EditorInteractionRegressionTests: XCTestCase {
         }
         return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: controls, creationDate: Date()))
     }
+    @MainActor func testPenReusesMarkerAndPhotoCompositionAndOnlyRepaintsIntersections() async throws {
+        try await fixture { model, host in
+            host.surface.package = model.workspace.package
+            let file = "attachments/pen-photo.png"
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 500, height: 400)).image { output in
+                UIColor.cyan.setFill(); output.fill(CGRect(x: 0, y: 0, width: 500, height: 400))
+            }
+            let url = try await model.workspace.url(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try XCTUnwrap(image.pngData()).write(to: url)
+            model.page?.images = [ImageElement(file: file, width: 380, height: 400)]
+            host.synchronizePage(); host.layoutIfNeeded()
+            let paper = host.emptyInkCover
+            paper.displayPaperIfNeeded()
+            model.chooseTool(.marker)
+            model.editWriting { $0.markerMode = .freehand; $0.markerOpacity = 0.85 }
+            let highlight = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            XCTAssertTrue(host.paperDetail === paper)
+            highlight.move([CGPoint(x: 100, y: 165), CGPoint(x: 320, y: 165)])
+            highlight.finish(cancelled: false)
+            let marker = try XCTUnwrap(model.canvas.drawing.strokes.first)
+            XCTAssertEqual(try XCTUnwrap(marker.path.first).opacity, 0.85, accuracy: 0.001)
+            model.chooseTool(.pen); model.editShapePreferences { $0.mode = .off }
+            host.synchronizePage()
+            let overlay = host.markerReadability
+            overlay.layer.displayIfNeeded()
+            let builds = overlay.compositionBuilds, paints = overlay.paintCount
+            XCTAssertGreaterThan(builds, 0)
+            for i in 0..<12 {
+                let source = ink()
+                let stroke = PKStroke(ink: source.ink, path: source.path,
+                    transform: CGAffineTransform(translationX: 0, y: CGFloat(180 + 4 * i)), mask: nil)
+                model.strokeBegan()
+                model.canvas.drawing = PKDrawing(strokes: model.canvas.drawing.strokes + [stroke])
+                model.strokeEnded(); model.finishInkGesture()
+                overlay.layer.displayIfNeeded()
+            }
+            XCTAssertEqual(overlay.paintCount, paints)
+            overlay.beginPen(at: CGPoint(x: 130, y: 140), width: 3)
+            overlay.revealPen([CGPoint(x: 200, y: 185)])
+            XCTAssertNotNil(overlay.layer.mask)
+            overlay.endPen(); XCTAssertNil(overlay.layer.mask)
+            model.strokeBegan()
+            model.canvas.drawing = PKDrawing(strokes: model.canvas.drawing.strokes + [ink()])
+            model.strokeEnded(); model.finishInkGesture()
+            overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, paints)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 14)
+            await model.performUndo(); XCTAssertEqual(model.canvas.drawing.strokes.count, 13)
+            await model.performRedo(); XCTAssertEqual(model.canvas.drawing.strokes.count, 14)
+        }
+    }
+
+    @MainActor func testMixedSelectionMotionLeavesTheOriginalInkAndObjectsUntouchedUntilCommit() async throws {
+        try await fixture { model, host in
+            let shape = ShapeElement(kind: .rectangle, x: 90, y: 70, width: 230, height: 100)
+            model.page?.shapes = [shape]
+            model.installNativeInk(PKDrawing(strokes: [ink(), ink()]))
+            model.chooseTool(.lasso); model.selectedIDs = [shape.id]
+            model.selectionIncludesInk = true; model.selectedStrokeIndices = [0]
+            host.synchronizePage()
+            let before = model.canvas.drawing, page = model.page
+            let preview = try XCTUnwrap(InkMotionPreview(host: host, model: model, box: model.selectionBounds, ids: [shape.id]))
+            for i in 0..<120 { preview.apply(CGAffineTransform(translationX: CGFloat(i), y: 90)) }
+            preview.apply(.init(rotationAngle: .pi / 4))
+            XCTAssertTrue(host.surface.interactionHiddenObjectIDs.contains(shape.id))
+            XCTAssertTrue(NativeInkComparison.equal(before, model.canvas.drawing))
+            XCTAssertEqual(model.page, page)
+            preview.remove()
+            XCTAssertFalse(host.surface.interactionHiddenObjectIDs.contains(shape.id))
+            XCTAssertTrue(NativeInkComparison.equal(before, model.canvas.drawing))
+        }
+    }
+
+    @MainActor func testScrubImagesAreBoundedAndNeverCrossAPageEditOrAnUnsavedStroke() {
+        let cache = ScrubThumbnailCache()
+        var page = PageSnapshot()
+        let generation = UUID(), image = UIImage()
+        cache.store(image, for: page, live: generation)
+        XCTAssertTrue(cache.lookup(page, live: generation) === image)
+        XCTAssertNil(cache.lookup(page, live: UUID()))
+        XCTAssertNil(cache.lookup(page, live: nil))
+        page.revision += 1
+        XCTAssertNil(cache.lookup(page, live: generation))
+        cache.store(image, for: page, live: nil)
+        for _ in 0..<8 { cache.store(UIImage(), for: PageSnapshot(), live: nil) }
+        XCTAssertNil(cache.lookup(page, live: nil))
+    }
+
     @MainActor func testDefaultLassoSelectsAllShapeKindsAndInkAndUsesOneStyleEditor() async throws {
         try await fixture { model, host in
             let shapes = ShapeKind.allCases.map { ShapeElement(kind: $0, x: 100, y: 100, width: 200, height: 180) }
@@ -227,7 +317,7 @@ final class EditorInteractionRegressionTests: XCTestCase {
                 XCTAssertNotNil(preview.layer.contents, "The marker must be drawn while the Pencil is still down")
                 session.finish(cancelled: false)
                 let stroke = try XCTUnwrap(model.canvas.drawing.strokes.last)
-                XCTAssertTrue(stroke.path.allSatisfy { abs($0.opacity - 0.25) < 0.0001 && abs($0.size.width - width) < 0.001 })
+                XCTAssertTrue(stroke.path.allSatisfy { abs($0.opacity - 0.60) < 0.0001 && abs($0.size.width - width) < 0.001 })
                 XCTAssertFalse(host.subviews.contains { $0 is LiveMarkerPreview })
                 await model.performUndo(); XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
             }

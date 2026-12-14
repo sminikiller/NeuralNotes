@@ -197,25 +197,30 @@ struct PageThumbnail: View {
     var maxDimension: CGFloat = 320
     @State private var image: UIImage?
     @State private var failed = false
+    @State private var shownPage: UUID?
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
+            if shownPage == page.id, let image { Image(uiImage: image).resizable().scaledToFit() }
             else if failed { Image(systemName: "exclamationmark.triangle").frame(maxWidth: .infinity, minHeight: 160) }
             else { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }
         }
         .frame(maxWidth: .infinity).aspectRatio(page.width / page.height, contentMode: .fit)
         .background(.white).clipShape(RoundedRectangle(cornerRadius: 4))
-        .task(id: page.revision) {
+        .task(id: "\(workspace.package.path)|\(page.id)|\(page.revision)|\(maxDimension)") {
+            failed = false
+            if shownPage != page.id { image = nil }
             do {
                 let bytes = try await workspace.drawing(page)
                 try Task.checkCancellation()
                 let drawing = try bytes.map { try PKDrawing(data: $0) } ?? PKDrawing()
                 await PDFRasterCache.shared.preparePreview(page: page, package: workspace.package)
                 try Task.checkCancellation()
-                image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: maxDimension, pdfMode: .preview)
+                let result = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: maxDimension, pdfMode: .preview)
+                try Task.checkCancellation()
+                image = result; shownPage = page.id
             } catch is CancellationError { }
-            catch { failed = true }
+            catch { if !Task.isCancelled { image = nil; failed = true } }
         }
     }
 }

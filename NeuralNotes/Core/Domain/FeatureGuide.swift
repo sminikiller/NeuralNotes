@@ -54,7 +54,7 @@ public struct FeatureGuide: Identifiable, Sendable {
             "Tocca il set per usarlo nell’attività attuale. La tavolozza mostra quel set insieme a preferiti e recenti, separati per strumento.",
             "Usa Modifica per riordinare o eliminare set e colori. Cambiare materia non cancella i colori personali." ]),
         .init("marker-rectangle", .writing, "Evidenziatore rettangolare", "rectangle.fill", "Aree trasparenti modificabili e testo leggibile.", [
-            "Tieni premuto Evidenziatore e scegli Rettangolo. Trascina tra due angoli: l’area usa lo stesso colore trasparente degli altri evidenziatori.",
+            "Tieni premuto Evidenziatore. Regola Intensità dal 10% al 100% e guarda il campione su bianco. Il valore iniziale è 60% e la modifica vale per i nuovi segni in tutte e tre le modalità. Scegli Rettangolo e trascina tra due angoli.",
             "Su un PDF attiva Aggancia alle righe del PDF se vuoi aree distinte attorno alle righe selezionate.",
             "Con il lazo seleziona il rettangolo per spostarlo o ridimensionarlo. Stile cambia colore e opacità. Gomma Solo evidenziatore o Elimina per tipo lo trattano come evidenziatore, senza contarlo due volte." ], tools: [.marker, .lasso]),
         .init("zoom-writing", .writing, "Finestra di scrittura ingrandita", "rectangle.bottomthird.inset.filled", "Scrivi in una zona 2–4× mantenendo la panoramica.", [
@@ -115,7 +115,7 @@ public struct FeatureGuide: Identifiable, Sendable {
             "I colori e gli spessori recenti sono separati per strumento. Nel workspace puoi salvare i preferiti per attività." ], tools: [.pen]),
         .init("marker", .writing, "Evidenziatore", "highlighter", "Colori dedicati e cancellazione selettiva.", [
             "Scegli l’evidenziatore e il colore: i suoi recenti sono indipendenti dalla penna.",
-            "Tieni premuto lo strumento per regolare lo spessore; passa sopra gli appunti per evidenziarli.",
+            "Tieni premuto lo strumento. Intensità regola il colore dei nuovi segni dal 10% al 100%. Prova il 60% sul bianco e confrontalo con il 100%. Per regolare lo spessore scegli Tratto libero.",
             "Per togliere solo il colore usa la gomma con Solo evidenziatore: l’inchiostro della penna viene conservato." ], tools: [.marker]),
         .init("eraser", .writing, "Gomma e scarabocchio", "eraser", "Cancella parti di inchiostro o tratti con un gesto.", [
             "Tieni premuta la gomma, anche nella mini toolbar di Solo foglio. In Cancella scegli Tutto, Solo evidenziatore, Solo penna, Solo forme e connettori, Solo testo e post-it oppure Solo immagini. Con Cancella anche gli oggetti includi o proteggi foto, testi e forme. Regola dimensione e modalità parziale o tratto intero.",
@@ -298,7 +298,7 @@ public struct FeatureGuide: Identifiable, Sendable {
             "Fai doppio tocco dentro un blocco o su un connettore per scrivere. Usa Aa per elenchi e rientri; puoi ridurre il carattere automaticamente. Dal menu del connettore scegli Dritto, Curvo, A gomito e lo stile.",
             "Copia più blocchi per includere anche i collegamenti interni. Le mappe create da uno schema AI si modificano con gli stessi strumenti. Annulla torna indietro di un’operazione." ], tools: [.objects]),
         .init("marker-words", .writing, "Evidenziatore sottile e parole PDF", "highlighter", "Larghezza reale e parole agganciate, senza coprire il testo.", [
-            "Tieni premuto Evidenziatore: Larghezza reale scende fino a 1 punto. Questo valore è lo spessore effettivo sulla pagina, indipendente dallo zoom.",
+            "Tieni premuto Evidenziatore e scegli Tratto libero. Larghezza reale scende fino a 1 punto. Questo valore è lo spessore effettivo sulla pagina, indipendente dallo zoom.",
             "Scegli Parole: sottolinea come con la Lente per evidenziare singole parole di PDF, testi inseriti, etichette e scansioni. Attendi la lettura iniziale di grafia e scansioni; se non è pronta ripassa dopo il messaggio. Una passata vuota non aggiunge segni. Per disegnare liberamente scegli Tratto libero, con larghezza minima di 1 pt.",
             "Il colore viene composto con il foglio e il PDF senza schiarire le lettere nere; l’inchiostro della penna resta sopra. Lo stesso criterio si usa nelle anteprime e nell’esportazione. Un solo annulla rimuove l’intera evidenziazione." ], tools: [.marker]),
         .init("pdf-highlight", .pages, "Testo ed evidenziazioni del PDF", "highlighter", "Seleziona testo digitale e conserva i riferimenti.", [

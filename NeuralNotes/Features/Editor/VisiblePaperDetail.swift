@@ -46,7 +46,7 @@ final class VisiblePaperDetail: UIView {
         let moving = host.canvas.isDragging || host.canvas.isDecelerating || host.canvas.isZooming || host.viewportAnimationActive
         let contentChanged = page?.hasSamePaperContent(as: host.surface.page) != true || package != host.surface.package || hiddenTextID != host.surface.hiddenTextID || hiddenObjectID != host.surface.hiddenObjectID || hiddenObjectIDs != host.surface.allHiddenObjectIDs
         let needsResolution = zoom != z && (!moving || z / zoom > 1.5 || z / zoom < 0.67)
-        let rebuild = contentChanged || !region.contains(visible) || needsResolution
+        let rebuild = contentChanged || !region.insetBy(dx: -0.001, dy: -0.001).contains(visible) || needsResolution
         if rebuild {
             // Overscan retains the same backing bitmap while panning. Only the
             // layer position moves, instead of compositing every PDF tile on each frame.

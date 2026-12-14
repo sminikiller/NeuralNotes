@@ -3,7 +3,7 @@ import NeuralNotesCore
 
 @MainActor
 enum ElementRendering {
-    static func drawImage(_ element: ImageElement, package: URL, context: CGContext) {
+    static func drawImage(_ element: ImageElement, package: URL, context: CGContext, displayOnly: Bool = false) {
         let rect = CGRect(x: element.x, y: element.y, width: element.width, height: element.height)
         context.saveGState()
         context.translateBy(x: rect.midX, y: rect.midY)
@@ -13,10 +13,19 @@ enum ElementRendering {
         let size = sideways ? CGSize(width: rect.height, height: rect.width) : rect.size
         defer { context.restoreGState() }
         let target = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-        guard target.intersects(context.boundingBoxOfClipPath),
-              let image = DocumentRenderCache.shared.croppedImage(package.appendingPathComponent(element.file), crop: element.crop ?? .full,
-                  perspective: element.perspective, quarterTurns: element.photoQuarterTurns ?? 0, enhanced: element.photoEnhanced ?? false) else { return }
-        image.draw(in: target)
+        guard target.intersects(context.boundingBoxOfClipPath) else { return }
+        let url = package.appendingPathComponent(element.file)
+        let edit = PhotoAdjustment(crop: element.crop ?? .full, perspective: element.perspective,
+                                   quarterTurns: element.photoQuarterTurns ?? 0, enhanced: element.photoEnhanced ?? false)
+        if displayOnly {
+            let matrix = context.ctm
+            let pixels = max(target.width * hypot(matrix.a, matrix.b), target.height * hypot(matrix.c, matrix.d))
+            if let image = DocumentRenderCache.shared.displayImage(url, edit: edit, pixels: pixels) {
+                image.draw(in: target); return
+            }
+        }
+        DocumentRenderCache.shared.croppedImage(url, crop: edit.crop, perspective: edit.perspective,
+            quarterTurns: edit.quarterTurns, enhanced: edit.enhanced)?.draw(in: target)
     }
 
     static func drawShape(_ shape: ShapeElement, context: CGContext, page: PageSnapshot? = nil) {

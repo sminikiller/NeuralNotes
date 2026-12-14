@@ -16,7 +16,7 @@ final class MarkerWordSession {
     private var trace: [CGPoint] = []
     private let preview: LiveMarkerPreview
     private let color: UIColor
-    private let width: Double
+    private let width: Double, opacity: Double
     private let page: PageSnapshot
     private struct WordRect: Hashable {
         let x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat
@@ -32,11 +32,12 @@ final class MarkerWordSession {
         groups = wordMode ? PageWordIndex.shared.groups(for: page) : []
         ready = PageWordIndex.shared.isReady(page)
         self.page = page; color = PaperInk.color(model.ink); width = model.markerWidth
-        let selectedColor = InkColor(model.ink)
+        let selectedColor = InkColor(model.ink), strength = model.writingOptions.effectiveMarkerOpacity
+        opacity = strength
         existingHighlights = Set((page.pdfMarkups ?? []).filter {
-            $0.wordHighlight == true && ($0.color ?? .yellow) == selectedColor && ($0.opacity ?? 0.25) == 0.25
+            $0.wordHighlight == true && ($0.color ?? .yellow) == selectedColor && ($0.opacity ?? 0.25) == strength
         }.map { WordRect(CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) })
-        preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: color)
+        preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: color, opacity: strength)
         model.strokeBegan(); model.drawingShape = true
     }
     private func refreshWords() {
@@ -91,7 +92,7 @@ final class MarkerWordSession {
         let strokeWidth = CGFloat(self.width)
         let samples = trace.enumerated().map { index, point in
             PKStrokePoint(location: point, timeOffset: Double(index) * 0.01, size: .init(width: strokeWidth, height: strokeWidth),
-                opacity: 0.25, force: 1, azimuth: 0, altitude: .pi / 2)
+                opacity: opacity, force: 1, azimuth: 0, altitude: .pi / 2)
         }
         let stroke = PKStroke(ink: PKInk(.marker, color: color), path: PKStrokePath(controlPoints: samples, creationDate: Date()))
         model.installNativeInk(PKDrawing(strokes: before.strokes + [stroke]))

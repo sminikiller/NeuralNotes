@@ -8,6 +8,30 @@ final class WordHighlightsTests: XCTestCase {
          PageWord(text: "conservata", rect: CGRect(x: 86, y: 50, width: 80, height: 16)),
          PageWord(text: "Seconda", rect: CGRect(x: 20, y: 75, width: 60, height: 16))]
     }
+    func testIntensityIsPersistedAcrossToolsWithoutChangingEarlierMarks() throws {
+        var settings = try JSONDecoder().decode(WritingOptions.self, from: JSONEncoder().encode(WritingOptions()))
+        XCTAssertNil(settings.markerOpacity)
+        XCTAssertEqual(settings.effectiveMarkerOpacity, 0.60)
+        let old = try WordHighlights.appending(words: words, indices: [0], to: [], color: .green,
+                                               width: 600, height: 800, opacity: 0.25)
+        for value in [0.1, 0.6, 1.0] {
+            settings.markerOpacity = value
+            XCTAssertTrue(settings.isValid)
+            let saved = try JSONDecoder().decode(WritingOptions.self, from: JSONEncoder().encode(settings))
+            XCTAssertEqual(saved.effectiveMarkerOpacity, value)
+            let marks = try WordHighlights.appending(words: words, indices: [1], to: old, color: .green,
+                                                     width: 600, height: 800, opacity: value)
+            XCTAssertEqual(marks.first, old.first)
+            XCTAssertEqual(marks.last?.opacity, value)
+            XCTAssertEqual(RectangularMarker.make(words[1].rect, color: .green, opacity: value)?.fillOpacity, value)
+        }
+        for invalid in [0.0, -1, 1.01, .infinity, .nan] as [Double] {
+            settings.markerOpacity = invalid
+            XCTAssertFalse(settings.isValid)
+            XCTAssertNil(RectangularMarker.make(words[0].rect, color: .red, opacity: invalid))
+        }
+    }
+
     func testLensAndMarkerShareSourcePriorityAndExactUnderlineSelection() throws {
         let trace = [CGPoint(x: 24, y: 68), CGPoint(x: 100, y: 68), CGPoint(x: 150, y: 68)]
         let other = [PageWord(text: "Altro riquadro", rect: words[0].rect)]
@@ -19,7 +43,7 @@ final class WordHighlightsTests: XCTestCase {
         XCTAssertNil(PageWords.selection(trace: [CGPoint(x: 500, y: 500)], groups: [words]))
         let marks = try WordHighlights.appending(words: selected.words, indices: selected.indices, to: [], color: .yellow, width: 600, height: 800)
         XCTAssertEqual(marks.map(\.text), ["Energia", "conservata"])
-        XCTAssertTrue(marks.allSatisfy { $0.wordHighlight == true && $0.opacity == 0.25 && $0.color == .yellow })
+        XCTAssertTrue(marks.allSatisfy { $0.wordHighlight == true && $0.opacity == 0.60 && $0.color == .yellow })
         XCTAssertLessThan(marks.last!.y + marks.last!.height, Double(words[2].rect.minY))
     }
     func testRepeatPassDoesNotAddMarksOrDarkenButAChosenDifferentColorDoes() throws {

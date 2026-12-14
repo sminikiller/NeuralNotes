@@ -131,7 +131,8 @@ struct EditorQuickToolbar: View {
     }
     private func colorButton(_ color: InkColor) -> some View {
         Button { model.chooseInk(color.color) } label: {
-            Circle().fill(color.color).frame(width: 22, height: 22).overlay(Circle().stroke(.gray.opacity(0.4)))
+            Circle().fill(color.color.opacity(model.tool == .marker ? model.writingOptions.effectiveMarkerOpacity : 1))
+                .background(Circle().fill(.white)).frame(width: 22, height: 22).overlay(Circle().stroke(.gray.opacity(0.4)))
                 .padding(5).overlay(Circle().stroke(InkColor(model.ink) == color ? Brand.accent : .clear, lineWidth: 2))
         }.accessibilityLabel("Colore \(color.hex)").accessibilityAddTraits(InkColor(model.ink) == color ? .isSelected : [])
     }

@@ -18,7 +18,7 @@ extension EditorViewModel {
     func eraseScratchIfNeeded() -> Bool {
         let enabled = currentWorkspace.scratchErase
         guard enabled, canEditActiveLayer, tool == .pen,
-              let before = editBeforeGesture?.drawing, let previous = try? PKDrawing(data: before),
+              let bytes = editBeforeGesture?.drawing, let previous = inkGestureBaseline ?? (try? PKDrawing(data: bytes)),
               canvas.drawing.strokes.count == previous.strokes.count + 1,
               let scratch = canvas.drawing.strokes.last, let page else { return false }
         let samples = scratch.path.interpolatedPoints(by: .distance(3)).prefix(1500).map { point -> StrokeSample in

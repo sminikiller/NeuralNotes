@@ -117,6 +117,29 @@ struct PageJumpPopover: View {
     }
 }
 
+/// Session-local and bounded. A revision alone cannot identify unsaved
+/// ink, so live pages also carry the current canvas generation.
+@MainActor
+final class ScrubThumbnailCache {
+    private struct Entry {
+        let page: PageSnapshot
+        let liveGeneration: UUID?
+        let image: UIImage
+    }
+    private var entries: [Entry] = []
+    func lookup(_ page: PageSnapshot, live: UUID?) -> UIImage? {
+        guard let index = entries.firstIndex(where: { $0.page.id == page.id && $0.liveGeneration == live && $0.page == page }) else { return nil }
+        let hit = entries.remove(at: index)
+        entries.append(hit)
+        return hit.image
+    }
+    func store(_ image: UIImage, for page: PageSnapshot, live: UUID?) {
+        entries.removeAll { $0.page.id == page.id }
+        entries.append(Entry(page: page, liveGeneration: live, image: image))
+        if entries.count > 8 { entries.removeFirst() }
+    }
+}
+
 /// A cancelled scrub never opens a page or writes it. Throttle expensive previews
 /// until the finger pauses briefly; do not enqueue all 1,500 pages along its path.
 @MainActor
@@ -125,19 +148,27 @@ private struct PageScrubberPreview: View {
     let model: EditorViewModel
     @State private var image: UIImage?
     @State private var imagePage: UUID?
+    @State private var failedPage: UUID?
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4).fill(.white)
             if imagePage == page.id, let image { Image(uiImage: image).resizable().scaledToFit() }
+            else if failedPage == page.id { Image(systemName: "doc.questionmark").foregroundStyle(.gray) }
             else { ProgressView().tint(.gray) }
         }
         .accessibilityIdentifier("pageScrubberPreview")
         .task(id: "\(page.id)-\(page.revision)") {
-            image = nil; imagePage = nil
+            image = nil; imagePage = nil; failedPage = nil
+            let active = model.page?.id == page.id
+            let candidate = active ? (model.page ?? page) : page
+            if let cached = model.scrubThumbnails.lookup(candidate, live: active ? model.inkDisplayGeneration : nil) {
+                image = cached; imagePage = page.id; return
+            }
             do {
-                try await Task.sleep(for: .milliseconds(90))
+                try await Task.sleep(for: .milliseconds(65))
                 let current = model.page?.id == page.id
                 let source = current ? (model.page ?? page) : page
+                let generation = current ? model.inkDisplayGeneration : nil
                 let drawing = current ? model.canvas.drawing : nil
                 await PDFRasterCache.shared.preparePreview(page: source, package: model.workspace.package)
                 try Task.checkCancellation()
@@ -145,8 +176,10 @@ private struct PageScrubberPreview: View {
                     drawingLayerID: current ? model.drawingLayerID : nil, workspace: model.workspace,
                     maxDimension: 280, pdfMode: .preview)
                 try Task.checkCancellation()
+                model.scrubThumbnails.store(result, for: source, live: generation)
                 image = result; imagePage = page.id
-            } catch { /* Only a derived preview. Navigation remains available. */ }
+            } catch is CancellationError { }
+            catch { if !Task.isCancelled { failedPage = page.id } }
         }
     }
 }

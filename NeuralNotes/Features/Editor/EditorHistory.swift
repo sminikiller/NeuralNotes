@@ -37,17 +37,25 @@ extension EditorViewModel {
         page.map { EditorContentState(page: $0, drawing: ink ? canvas.drawing.dataRepresentation() : nil, layerID: activeLayerID) }
     }
 
-    func recordEdit(_ before: EditorContentState?, label: String, layerScoped: Bool = true) {
+    func recordEdit(_ before: EditorContentState?, label: String, layerScoped: Bool = true, committedInk: Data? = nil) {
+        var snapshot = committedInk
         if layerScoped, !applyingHistory, let before, let current = page,
            before.page.id == current.id, before.page.layers != nil {
             let owner = before.layerID ?? before.page.id
             guard owner == drawingLayerID else { return }
             page = LayerObjectEdits.restricted(current, from: before.page, activeLayerID: owner)
             if !PageLayers.editable(owner, page: before.page), let data = before.drawing,
-               let original = try? PKDrawing(data: data) { replaceInkSession(with: original) }
+               let original = try? PKDrawing(data: data) { replaceInkSession(with: original); snapshot = nil }
         }
-        if !applyingHistory, let before, before.page.id == page?.id { settleDiagramReferences(from: before.page) }
-        guard !applyingHistory, let before, let after = captureEdit(ink: before.drawing != nil), before != after else { return }
+        guard !applyingHistory, let before, let current = page else { return }
+        if before.page.id == current.id, current.connectors?.isEmpty == false,
+           !before.page.hasSamePaperContent(as: current) || before.page.layers != current.layers {
+            settleDiagramReferences(from: before.page)
+        }
+        guard let finalPage = page else { return }
+        let bytes: Data? = before.drawing == nil ? nil : (snapshot ?? canvas.drawing.dataRepresentation())
+        let after = EditorContentState(page: finalPage, drawing: bytes, layerID: activeLayerID)
+        guard before != after else { return }
         recognitionNoticeTask?.cancel(); recognitionNotice = nil
         let metadata = (try? JSONEncoder().encode(before.page).count) ?? 0
         history.record(.content(before, after), label: label,

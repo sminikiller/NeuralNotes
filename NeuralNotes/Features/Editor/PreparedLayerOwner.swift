@@ -103,7 +103,7 @@ struct PreparedLayerOwner {
             hidingObjectIDs: hiding, hidingTextID: hidingTextID) { target in
             leaf.prepared?.drawMarkers(in: target)
             if let marker, let color {
-                target.saveGState(); target.setBlendMode(.multiply); target.setAlpha(0.25)
+                target.saveGState(); target.setBlendMode(.multiply); target.setAlpha(color.cgColor.alpha)
                 target.setFillColor(color.withAlphaComponent(1).cgColor); target.addPath(marker); target.fillPath(); target.restoreGState()
             }
             leaf.prepared?.drawPens(in: target)

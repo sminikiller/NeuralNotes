@@ -28,6 +28,7 @@ final class EditorViewModel {
     let workspace: DocumentWorkspace
     @ObservationIgnored private(set) var canvas = PKCanvasView()
     @ObservationIgnored weak var pagePresenter: (any EditorPagePresenter)?
+    @ObservationIgnored let scrubThumbnails = ScrubThumbnailCache()
     var pages: [PageSnapshot] = []
     var sections: [NotebookSection] = []
     var page: PageSnapshot?
@@ -315,13 +316,15 @@ final class EditorViewModel {
         refreshDrawingGuides()
     }
 
-    func drawingChanged(preservingRecognizedWords: Bool = false) {
+    func drawingChanged(preservingRecognizedWords: Bool = false, penStart: Int? = nil) {
         guard !loading else { return }
         guard !movingObjects else { return }
         inkDisplayGeneration = UUID()
         zoomWritingController?.mainDrawingChanged()
         (canvas.superview as? CanvasHost)?.updateNativeInkVisibility()
-        (canvas.superview as? CanvasHost)?.markerReadability.update(canvas.superview as? CanvasHost)
+        if let host = canvas.superview as? CanvasHost {
+            host.markerReadability.update(host, penStart: penStart)
+        }
         if tool == .eraser && drawingShape { return }
         if let page {
             let markerGesture = !applyingHistory && ((tool == .marker && (usingInkTool || finishingInkGesture)) ||
@@ -409,8 +412,11 @@ final class EditorViewModel {
     /// PencilKit can deliver the final drawing after didEndUsingTool.
     /// Retain the before-state until there is an actual committed change.
     func finishInkGesture() {
-        guard !usingInkTool, !finishingInkGesture, let before = editBeforeGesture,
-              before.drawing != canvas.drawing.dataRepresentation() else { return }
+        guard !usingInkTool, !finishingInkGesture, let before = editBeforeGesture else { return }
+        // The native snapshot is immutable throughout this synchronous commit.
+        // Reuse it for history unless shape recognition or erasure replaces ink.
+        let delivered = canvas.drawing.dataRepresentation()
+        guard before.drawing != delivered else { return }
         gestureCommitTask?.cancel(); gestureCommitTask = nil
         finishingInkGesture = true; defer { finishingInkGesture = false }
         if let (session, time) = strokeTime, var page {
@@ -435,22 +441,26 @@ final class EditorViewModel {
             }
             self.page = page
         }
-        let raw = captureEdit(ink: true)
+        let raw = page.map { EditorContentState(page: $0, drawing: delivered, layerID: activeLayerID) }
         let automatic = pendingAutomaticRecognition
         let recognizedTitle = pendingHeldShape?.kind.title
         let shaped = applyHeldShapeIfNeeded()
         let scratched = shaped || rulerActive || protractorDrawing ? false : eraseScratchIfNeeded()
         drawingAssistant?.finishPreview()
         strokeTime = nil
+        let penStart = tool == .pen && !shaped && !scratched ? inkGestureBaseline?.strokes.count : nil
         editBeforeGesture = nil
         inkGestureBaseline = nil
         if shaped, let raw, before != raw {
             let metadata = (try? JSONEncoder().encode(before.page).count) ?? 0
             history.record(.content(before, raw), label: "Inchiostro", cost: (before.drawing?.count ?? 0) + (raw.drawing?.count ?? 0) + metadata * 2)
             recordEdit(raw, label: "Forma precisa")
-        } else { recordEdit(before, label: scratched ? "Scarabocchio: cancella" : "Inchiostro") }
+        } else {
+            recordEdit(before, label: scratched ? "Scarabocchio: cancella" : "Inchiostro",
+                       committedInk: shaped || scratched ? nil : delivered)
+        }
         if automatic, shaped, let recognizedTitle { showRecognitionNotice(recognizedTitle) }
-        drawingChanged()
+        drawingChanged(penStart: penStart)
         if tool == .eraser && writingOptions.returnToPen { chooseTool(.pen) }
         if tool == .marker { configureTool() }
     }
