@@ -30,6 +30,7 @@ private enum LibrarySheet: Identifiable {
 struct LibraryView: View {
     @Bindable var model: LibraryViewModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("library.usesGrid") private var usesGrid = true
     @AppStorage("library.sort") private var persistedSort = LibrarySort.modified.rawValue
     @State private var pendingSearch: (Notebook, SourceReference, String)?
@@ -156,13 +157,13 @@ struct LibraryView: View {
                 Button("OK", role: .cancel) { model.errorMessage = nil }
             } message: { Text(model.errorMessage ?? "") }
         .confirmationDialog("Eliminare il quaderno?", isPresented: Binding(
-            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }), titleVisibility: .visible) {
-                Button("Elimina quaderno", role: .destructive) {
-                    if let notebook = pendingDeletion { model.delete(notebook) }
-                    pendingDeletion = nil
-                }
-                Button("Annulla", role: .cancel) { pendingDeletion = nil }
-            } message: { Text("Puoi annullare l’ultima eliminazione dalla libreria. I file originali vengono conservati.") }
+            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
+            titleVisibility: .visible, presenting: pendingDeletion) { notebook in
+                Button("Elimina quaderno", role: .destructive) { model.delete(notebook) }
+                Button("Annulla", role: .cancel) { }
+            } message: { notebook in
+                Text("Puoi ripristinare «\(notebook.title)» dal Cestino in qualsiasi momento.")
+            }
         .confirmationDialog("Eliminare la cartella vuota?", isPresented: Binding(
             get: { pendingFolderDeletion != nil }, set: { if !$0 { pendingFolderDeletion = nil } }), titleVisibility: .visible) {
                 Button("Elimina cartella", role: .destructive) {
@@ -185,10 +186,10 @@ struct LibraryView: View {
         .onChange(of: CloudNetworkMonitor.shared.available) { _, ready in
             if ready, scenePhase == .active { Task { await CloudNotebookSync.shared.synchronizeIfEnabled(model) } }
         }
-        .onChange(of: LibraryRevision.shared.value) { _, _ in model.perform { try model.reload() } }
+        .onChange(of: LibraryRevision.shared.value) { _, _ in model.refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                model.perform { try model.reload() }
+                model.refresh(force: true)
                 Task { await CloudNotebookSync.shared.synchronizeIfEnabled(model) }
             }
         }
@@ -219,7 +220,7 @@ struct LibraryView: View {
                 Label("In primo piano", systemImage: "pin").tag(LibraryScope.pinned)
                 Label("Inbox", systemImage: "tray").tag(LibraryScope.inbox)
                 Button("Nota rapida", systemImage: "square.and.pencil") { Task { if let book = await model.createQuickNote() { openImmediately(book) } } }
-                Label("Cestino", systemImage: "trash").tag(LibraryScope.trash)
+                Label("Cestino", systemImage: "trash").tag(LibraryScope.trash).accessibilityIdentifier("libraryTrash")
             }
             Section {
                 ForEach(model.folderRows, id: \.folder.id) { row in
@@ -274,11 +275,12 @@ struct LibraryView: View {
     }
 
     private var collectionContent: some View {
-            VStack(alignment: .leading, spacing: 24) {
+            let visible = model.visibleNotebooks
+            return VStack(alignment: .leading, spacing: 24) {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(model.title).font(.largeTitle.bold())
-                        Text(model.visibleNotebooks.count == 1 ? "1 quaderno" : "\(model.visibleNotebooks.count) quaderni")
+                        Text(visible.count == 1 ? "1 quaderno" : "\(visible.count) quaderni")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -290,22 +292,22 @@ struct LibraryView: View {
                     .buttonStyle(.bordered)
                 }
                 if model.scope != .trash && model.query.isEmpty {
-                    LibraryDashboard(notebooks: model.visibleNotebooks,
-                        recent: visibleRecentNotebooks,
+                    LibraryDashboard(notebooks: visible,
+                        recent: model.recentNotebooks(in: visible),
                         library: model, create: { sheet = .createNotebook }, importFile: { importingNotebook = true }, open: { openImmediately($0) })
                 }
-                if model.visibleNotebooks.isEmpty {
+                if visible.isEmpty {
                     emptyState.frame(maxWidth: .infinity).padding(.vertical, 36)
                 } else if usesGrid {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 230), spacing: 18)], spacing: 22) {
-                        ForEach(model.visibleNotebooks) { notebook in
+                        ForEach(visible) { notebook in
                             if model.scope == .trash { restoreButton(notebook) }
                             else { notebookLink(notebook, compact: false) }
                         }
                     }
                 } else {
                     LazyVStack(spacing: 12) {
-                        ForEach(model.visibleNotebooks) { notebook in
+                        ForEach(visible) { notebook in
                             if model.scope == .trash { restoreButton(notebook) }
                             else { notebookLink(notebook, compact: true) }
                         }
@@ -314,11 +316,6 @@ struct LibraryView: View {
             }
             .padding(20)
             .frame(maxWidth: 1400, alignment: .leading).frame(maxWidth: .infinity)
-    }
-
-    private var visibleRecentNotebooks: [Notebook] {
-        let visibleIDs = Set(model.visibleNotebooks.map(\.id))
-        return model.recentNotebooks.filter { visibleIDs.contains($0.id) }
     }
 
     private var collection: some View {
@@ -347,13 +344,21 @@ struct LibraryView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if model.lastDeletedID != nil {
-                HStack {
-                    Text("Quaderno eliminato").font(.callout)
-                    Spacer()
-                    Button("Annulla eliminazione") { model.restoreLastDeleted() }
+            if let deleted = model.lastDeletedNotebook {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text("«\(deleted.title)» nel cestino").font(.callout).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { model.restore(deleted) } label: {
+                        Text("Annulla eliminazione").frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                        .layoutPriority(1)
+                        .accessibilityIdentifier("undoNotebookDeletion")
+                        .accessibilityHint("Ripristina «\(deleted.title)» nella libreria.")
                 }
-                .padding().background(.regularMaterial)
+                .padding(.horizontal).padding(.vertical, 6).background(.regularMaterial)
             }
         }
     }
@@ -361,6 +366,10 @@ struct LibraryView: View {
     @ViewBuilder private var emptyState: some View {
         if !model.query.isEmpty {
             ContentUnavailableView.search(text: model.query)
+        } else if model.scope == .trash {
+            ContentUnavailableView("Cestino vuoto", systemImage: "trash",
+                description: Text("Qui puoi ritrovare e ripristinare i quaderni eliminati."))
+                .accessibilityIdentifier("emptyLibraryTrash")
         } else {
             ContentUnavailableView {
                 Label(model.scope == .favorites ? "I tuoi preferiti" : "La prossima idea parte da qui", systemImage: "book.closed")
@@ -396,6 +405,7 @@ struct LibraryView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("notebook-\(notebook.id.uuidString)")
         .accessibilityLabel(notebook.title)
+        .accessibilityValue(Text(notebookStatus(notebook)))
         .accessibilityHint("Apri il quaderno. Altre azioni nel menu contestuale.")
         .contextMenu {
             Button("Modifica e rinomina", systemImage: "pencil") { sheet = .editNotebook(notebook) }
@@ -408,7 +418,24 @@ struct LibraryView: View {
             Button("Elimina", systemImage: "trash", role: .destructive) { pendingDeletion = notebook }
         }
         .accessibilityAction(named: "Rinomina") { sheet = .editNotebook(notebook) }
-        .accessibilityAction(named: "Preferiti") { model.toggleFavorite(notebook) }
+        .accessibilityAction(named: Text(notebook.isFavorite ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti")) {
+            model.toggleFavorite(notebook)
+        }
+        .accessibilityAction(named: "Sposta nel cestino") { pendingDeletion = notebook }
+    }
+
+    private func notebookStatus(_ notebook: Notebook) -> String {
+        var labels: [String] = []
+        if notebook.isFavorite { labels.append("Preferito") }
+        if let organization = model.organization[notebook.id] {
+            if organization.pinned { labels.append("In primo piano") }
+            labels.append(contentsOf: organization.tags.prefix(3))
+            if organization.tags.count > 3 {
+                let more = organization.tags.count - 3
+                labels.append(more == 1 ? "Un altro tag" : "Altri \(more) tag")
+            }
+        }
+        return labels.joined(separator: ", ")
     }
 
     private func notebookCaption(_ notebook: Notebook) -> some View {
@@ -436,5 +463,7 @@ struct LibraryView: View {
             }.padding().frame(maxWidth: .infinity, alignment: .leading)
                 .background(Brand.surface, in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
+        .accessibilityLabel("Ripristina \(notebook.title)")
+        .accessibilityIdentifier("restoreNotebook-\(notebook.id.uuidString)")
     }
 }

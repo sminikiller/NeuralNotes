@@ -29,7 +29,8 @@ final class LibraryViewModel {
     var sort = LibrarySort.modified
     var errorMessage: String?
     var integrityIssues: [String] = []
-    var lastDeletedID: UUID?
+    private(set) var lastDeletedNotebook: Notebook?
+    @ObservationIgnored private var loadedRevision: Int?
     var importing = false
     var coverRevision = 0
     var organization: [UUID: NotebookOrganization] = [:]
@@ -43,9 +44,10 @@ final class LibraryViewModel {
     }
     var allTags: [String] { Array(Set(organization.values.flatMap(\.tags))).sorted() }
     var recentIDs: [UUID] = UserDefaults.standard.stringArray(forKey: "library.recentNotebookIDs")?.compactMap(UUID.init(uuidString:)) ?? []
-    var recentNotebooks: [Notebook] {
-        let available = Dictionary(uniqueKeysWithValues: notebooks.map { ($0.id, $0) })
-        return Array(recentIDs.compactMap { available[$0] }.prefix(5))
+    func recentNotebooks(in visible: [Notebook]) -> [Notebook] {
+        guard !recentIDs.isEmpty, !visible.isEmpty else { return [] }
+        let available = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        return Array(recentIDs.lazy.compactMap { available[$0] }.prefix(5))
     }
     func markOpened(_ notebook: Notebook) {
         recentIDs.removeAll { $0 == notebook.id }; recentIDs.insert(notebook.id, at: 0); recentIDs = Array(recentIDs.prefix(12))
@@ -119,6 +121,19 @@ final class LibraryViewModel {
         folders = newFolders
         folderColors = UserDefaults.standard.dictionary(forKey: "library.folderColors") as? [String: String] ?? [:]
         trash = deleted
+        // Keep undo tied to this deletion, even if another window restores
+        // and then deletes the same notebook again before this window refreshes.
+        if let lastDeletedNotebook, !deleted.contains(lastDeletedNotebook) {
+            self.lastDeletedNotebook = nil
+        }
+        loadedRevision = LibraryRevision.shared.value
+    }
+
+    @discardableResult
+    func refresh(force: Bool = false) -> Bool {
+        guard force || loadedRevision != LibraryRevision.shared.value else { return true }
+        do { try reload(); return true }
+        catch { errorMessage = error.localizedDescription; return false }
     }
 
     @discardableResult
@@ -209,19 +224,14 @@ final class LibraryViewModel {
     }
 
     func delete(_ notebook: Notebook) {
-        perform {
-            try repository.deleteNotebook(id: notebook.id)
-            lastDeletedID = notebook.id
-        }
+        guard perform({ try repository.deleteNotebook(id: notebook.id) }) else { return }
+        lastDeletedNotebook = trash.first { $0.id == notebook.id }
     }
 
-    func restoreLastDeleted() {
-        guard let id = lastDeletedID else { return }
-        perform { try repository.restoreNotebook(id: id); lastDeletedID = nil }
-    }
-
-    func restore(_ notebook: Notebook) {
-        perform { try repository.restoreNotebook(id: notebook.id) }
+    func restore(_ deleted: Notebook) {
+        // A tap can arrive before SwiftUI delivers the other window’s revision.
+        guard refresh(), trash.contains(deleted) else { return }
+        perform { try repository.restoreNotebook(id: deleted.id) }
     }
 
     func createFolder(title: String, parentID: UUID?) -> Bool {

@@ -3,6 +3,80 @@ import UIKit
 
 final class LibraryLifecycleUITests: XCTestCase {
     @MainActor
+    func testTrashRestoreDismissesUndoAndKeepsTheOriginalNotebook() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = orientation }
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage"]
+        app.launch()
+
+        let create = app.buttons["newNotebookButton"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        let name = app.textFields["notebookNameField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Biologia")
+        app.buttons["saveNotebookButton"].tap()
+        let book = app.buttons.matching(NSPredicate(format: "label == %@", "Biologia")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        let originalID = book.identifier
+        XCTAssertTrue(originalID.hasPrefix("notebook-"))
+        book.press(forDuration: 1)
+        let delete = app.buttons["Elimina"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        let confirm = app.buttons["Elimina quaderno"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        let undo = app.buttons["undoNotebookDeletion"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 8))
+        XCTAssertEqual(undo.label, "Annulla eliminazione")
+        XCTAssertFalse(book.exists)
+
+        let trash = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "libraryTrash", "Cestino")).firstMatch
+        if !trash.waitForExistence(timeout: 3) || !trash.isHittable {
+            let sidebar = app.buttons["ToggleSidebar"].firstMatch
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+            sidebar.tap()
+        }
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        trash.tap()
+        let restore = app.buttons["restoreNotebook-" + String(originalID.dropFirst("notebook-".count))]
+        XCTAssertTrue(restore.waitForExistence(timeout: 8))
+        XCTAssertEqual(restore.label, "Ripristina Biologia")
+        XCTAssertTrue(undo.exists)
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = "library-trash-restore"
+        before.lifetime = .keepAlways
+        add(before)
+        restore.tap()
+        let empty = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label CONTAINS %@", "emptyLibraryTrash", "Cestino vuoto")).firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 8))
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: undo)
+        wait(for: [dismissed], timeout: 5)
+        XCTAssertFalse(restore.exists)
+        XCTAssertFalse(app.buttons["Crea un quaderno"].exists)
+        XCTAssertFalse(app.alerts["Operazione non riuscita"].exists)
+        let after = XCTAttachment(screenshot: app.screenshot())
+        after.name = "library-trash-empty"
+        after.lifetime = .keepAlways
+        add(after)
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        XCTAssertTrue(app.buttons[originalID].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons[originalID].label, "Biologia")
+        XCTAssertFalse(undo.exists)
+    }
+
+    @MainActor
     func testCaptureAppStoreScreenshotsWithSampleNotebooks() {
         continueAfterFailure = false
         let device = XCUIDevice.shared

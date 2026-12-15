@@ -3,16 +3,22 @@ import NeuralNotesCore
 
 @MainActor
 struct LibraryDashboard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let notebooks: [Notebook]
     let recent: [Notebook]
     let library: LibraryViewModel
     let create: () -> Void, importFile: () -> Void
     let open: (Notebook) -> Void
     var body: some View {
+        let actions = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
+            actions {
                 quickAction("Nuova idea", subtitle: "Crea un quaderno", icon: "plus", action: create)
-                quickAction("Importa", subtitle: "PDF o backup", icon: "square.and.arrow.down", action: importFile)
+                quickAction(library.importing ? "Importazione in corso…" : "Importa",
+                            subtitle: "PDF o backup", icon: "square.and.arrow.down", action: importFile)
+                    .disabled(library.importing)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(notebooks.count)").font(.title2.bold())
                     Text("quaderni · \(notebooks.filter(\.isFavorite).count) preferiti").font(.caption).foregroundStyle(.secondary)
@@ -30,7 +36,7 @@ struct LibraryDashboard: View {
                                         Text(notebook.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                                         Label("Apri subito", systemImage: "arrow.up.right").font(.caption).foregroundStyle(Brand.accent)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.padding(12).frame(width: 230, height: 84)
+                                }.padding(12).frame(width: 230).frame(minHeight: 84)
                                     .background(Brand.surface, in: RoundedRectangle(cornerRadius: 18))
                             }.buttonStyle(.plain).accessibilityLabel("Riprendi \(notebook.title)").accessibilityIdentifier("resume-\(notebook.id)")
                         }

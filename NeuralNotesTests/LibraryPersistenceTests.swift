@@ -6,6 +6,96 @@ import NeuralNotesCore
 @testable import NeuralNotes
 
 final class LibraryPersistenceTests: XCTestCase {
+    @MainActor
+    func testRestoringFromTrashClearsOnlyTheMatchingUndoAndPreservesBothDocuments() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try repository(at: root), library = LibraryViewModel(repository: repo)
+        let first = try repo.createNotebook(title: "Fisica", folderID: nil, cover: .sand)
+        let second = try repo.createNotebook(title: "Fisica", folderID: nil, cover: .lagoon)
+        try library.reload()
+        library.delete(first)
+        let deletedFirst = try XCTUnwrap(library.lastDeletedNotebook)
+        library.delete(second)
+        let deletedSecond = try XCTUnwrap(library.lastDeletedNotebook)
+        XCTAssertEqual(deletedSecond.id, second.id)
+        library.restore(deletedFirst)
+        XCTAssertEqual(library.lastDeletedNotebook, deletedSecond)
+        XCTAssertEqual(library.trash, [deletedSecond])
+        library.restore(deletedSecond)
+        XCTAssertNil(library.lastDeletedNotebook)
+        XCTAssertTrue(library.trash.isEmpty)
+        library.restore(deletedSecond)
+        XCTAssertNil(library.errorMessage)
+        XCTAssertEqual(library.notebooks.count, 2)
+        for book in [first, second] {
+            XCTAssertEqual(try repo.openNotebook(id: book.id).documentID, book.documentID)
+        }
+    }
+
+    @MainActor
+    func testAnotherWindowRestoresBeforeAnUndoTapOrRefresh() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try repository(at: root), library = LibraryViewModel(repository: repo)
+        let other = LibraryViewModel(repository: repo)
+        let book = try repo.createNotebook(title: "Chimica", folderID: nil, cover: .sand)
+        try library.reload()
+        for tapBeforeRefresh in [true, false] {
+            library.delete(book)
+            let deleted = try XCTUnwrap(library.lastDeletedNotebook)
+            try other.reload()
+            other.restore(try XCTUnwrap(other.trash.first))
+            XCTAssertNil(other.errorMessage)
+            if tapBeforeRefresh { library.restore(deleted) }
+            else { XCTAssertTrue(library.refresh()) }
+            XCTAssertNil(library.errorMessage)
+            XCTAssertNil(library.lastDeletedNotebook)
+            XCTAssertTrue(library.trash.isEmpty)
+            XCTAssertEqual(library.notebooks.map(\.documentID), [book.documentID])
+        }
+    }
+
+    @MainActor
+    func testStaleUndoDoesNotReverseANewerDeletionInAnotherWindow() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try repository(at: root), library = LibraryViewModel(repository: repo)
+        let other = LibraryViewModel(repository: repo)
+        let book = try repo.createNotebook(title: "Fisica", folderID: nil, cover: .lagoon)
+        library.delete(book)
+        let old = try XCTUnwrap(library.lastDeletedNotebook)
+        try other.reload()
+        other.restore(try XCTUnwrap(other.trash.first))
+        other.delete(try XCTUnwrap(other.notebooks.first))
+        let current = try XCTUnwrap(other.lastDeletedNotebook)
+        XCTAssertNotEqual(old.updatedAt, current.updatedAt)
+        library.restore(old)
+        XCTAssertNil(library.lastDeletedNotebook)
+        XCTAssertNil(library.errorMessage)
+        XCTAssertEqual(library.trash, [current])
+        XCTAssertTrue(library.notebooks.isEmpty)
+        other.restore(current)
+        XCTAssertEqual(try repo.openNotebook(id: book.id).documentID, book.documentID)
+    }
+
+    @MainActor
+    func testRecentNotebooksApplyScopeBeforeLimitAndRespectOpeningOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try repository(at: root), library = LibraryViewModel(repository: repo)
+        let books = try (1...7).map { try repo.createNotebook(title: "Libro \($0)", folderID: nil, cover: .lagoon) }
+        for book in books.suffix(2) { try repo.setFavorite(id: book.id, isFavorite: true) }
+        try library.reload()
+        library.recentIDs = [UUID()] + books.prefix(5).map(\.id) + [books[6].id, books[5].id]
+        library.sort = .name
+        XCTAssertEqual(library.recentNotebooks(in: library.visibleNotebooks).map(\.id), books.prefix(5).map(\.id))
+        library.scope = .favorites
+        XCTAssertEqual(library.recentNotebooks(in: library.visibleNotebooks).map(\.id), [books[6].id, books[5].id])
+        library.delete(books[6])
+        XCTAssertEqual(library.recentNotebooks(in: library.visibleNotebooks).map(\.id), [books[5].id])
+    }
+
     @MainActor func testEmptyLibraryRecoversAnUnindexedPackageWithoutReplacingItsFiles() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
