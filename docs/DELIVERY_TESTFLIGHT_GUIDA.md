@@ -1,8 +1,10 @@
 # NeuralNotes su TestFlight — Guida completa
 
-La build interna **1.0.0 (255)** è disponibile dal **15 dicembre 2026**. App Store Connect conferma `VALID` e `IN_BETA_TESTING` per il gruppo `io`. [Invio 255](https://github.com/sminikiller/NeuralNotes/actions/runs/49493344146) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250).
+La build interna **1.0.0 (257)** è disponibile dal **15 dicembre 2026**. App Store Connect conferma `VALID` e `IN_BETA_TESTING` per il gruppo `io`. [Invio 257](https://github.com/sminikiller/NeuralNotes/actions/runs/49502240252) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49553137859).
 
 ## Cosa c’è in questa build
+
+Apri un PDF scansionato e scegli **Evidenziatore → Parole**. Sottolinea subito. Se l’app sta ancora leggendo la pagina, aspetta che appaia **Evidenzia** con le parole trovate. Solo un tocco sul suggerimento applica il colore. Per ignorarlo usa la ×, cambia strumento o inizia un altro tratto. Prova anche **Rettangolo → Aggancia alle righe del PDF**. In **Tratto libero** trascina la regolazione della larghezza e controlla che gli spessori recenti includano la misura finale.
 
 La **Guida completa** contiene 84 tutorial e 123 esercizi. Si può cercare per funzione, opzione, gesto o scorciatoia. Ogni prova indica le azioni da eseguire e il risultato atteso. L’utente conferma l’esito e l’app conserva il progresso sul dispositivo. [Manuale](GUIDA_FUNZIONI.md).
 
@@ -14,6 +16,14 @@ La **Guida completa** contiene 84 tutorial e 123 esercizi. Si può cercare per f
 4. Prova **Apri le opzioni di qualsiasi strumento** tenendo premuta la gomma. Con un PDF di esempio prova anche **Ritaglia un pezzo di PDF negli appunti**, sia come immagine sia come testo selezionabile.
 5. Apri una presentazione affiancata. Scorri alcune slide con il dito, poi trascina il singolo cursore celeste e osserva il numero. Chiudi il lettore e riaprilo alla slide lasciata.
 6. Su un quaderno di prova, verifica l’aggiornamento dell’app, la scrittura con Apple Pencil, una registrazione lunga in standby e la sincronizzazione iCloud con un secondo iPad. [Procedura di prova iCloud](../release/CLOUDKIT_SCHEMA.md).
+
+## Verifiche della 257
+
+Il commit [`da99bf1`](https://github.com/sminikiller/NeuralNotes/commit/da99bf1236af527124d46c7d969b50ab2aba1257) ha superato [557 test Core, 306 nativi e 4 di interfaccia](https://github.com/sminikiller/NeuralNotes/actions/runs/49495764778). La build è firmata con iCloud abilitato. Apple ha confermato il caricamento senza errori o avvisi e la disponibilità per il gruppo interno. Il gruppo esterno `altri` non è associato a questa build.
+
+## Modifiche successive in attesa di una nuova beta
+
+Il commit `346f9f2` ha superato [560 test Core, 311 nativi, 5 di interfaccia e la compilazione Release](https://github.com/sminikiller/NeuralNotes/actions/runs/49504075801). Lo ZIP di Swift Playgrounds contiene 383 file verificati con CRC e confronto dei contenuti. La prova di avvio è riuscita sul simulatore iPad. I test su PDF denso controllano la resa dello sfondo e dell’inchiostro, mentre il ritardo percepito alla punta della Pencil richiede un confronto su iPad fisico.
 
 ## Verifiche della 255
 

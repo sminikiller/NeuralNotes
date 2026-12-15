@@ -1,14 +1,14 @@
 # NeuralNotes — Guida completa e beta TestFlight
 
-NeuralNotes è un quaderno digitale per iPadOS 17 o successivo. Permette di scrivere con Apple Pencil, leggere documenti a fianco del foglio, registrare lezioni e organizzare il ripasso. I sorgenti della beta attuale sono sul ramo [`codex/library-appearance-apple`](https://github.com/sminikiller/NeuralNotes/tree/codex/library-appearance-apple).
+NeuralNotes è un quaderno digitale per iPadOS 17 o successivo. Permette di scrivere con Apple Pencil, leggere documenti a fianco del foglio, registrare lezioni e organizzare il ripasso. Puoi consultare i [sorgenti della beta 257](https://github.com/sminikiller/NeuralNotes/tree/da99bf1236af527124d46c7d969b50ab2aba1257) oppure seguire lo sviluppo sul ramo [`codex/library-appearance-apple`](https://github.com/sminikiller/NeuralNotes/tree/codex/library-appearance-apple).
 
 ## Beta TestFlight
 
-La build firmata **1.0.0 (255)** è disponibile dal **15 dicembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. L’app distribuita usa il numero di build TestFlight. Il progetto e lo ZIP Swift Playgrounds usano la versione **0.33.2**. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/49493344146) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250).
+La build firmata **1.0.0 (257)** è disponibile dal **15 dicembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. Il progetto e lo ZIP Swift Playgrounds usano la versione **0.33.2**. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/49502240252) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49553137859).
 
-La 255 riusa i dettagli del PDF mentre scrivi, limita il ridisegno alle parole evidenziate e alleggerisce le anteprime delle selezioni miste. Tieni premuto **Evidenziatore** per regolare l’intensità dal 10% al 100%. I segni già salvati mantengono il proprio colore. Il commit distribuito è `1f6305041fe48816c0bd308e7dfb6f0fabc8e06f`. [867 test e Release](https://github.com/sminikiller/NeuralNotes/actions/runs/49421401021) · [Collaudo sull’iPad](docs/COLLAUDO_FLUIDITA_EDITOR.md).
+Con **Evidenziatore → Parole** puoi recuperare una sottolineatura fatta mentre l’app legge una scansione. Tocca **Evidenzia** nel suggerimento in basso per applicarla. Se chiudi il suggerimento o cambi pagina, il quaderno resta invariato. Se il testo non viene riconosciuto, puoi passare a **Tratto libero**. Tieni premuto lo strumento per regolare l’intensità dal 10% al 100%. [867 test e Release](https://github.com/sminikiller/NeuralNotes/actions/runs/49495764778) · [Collaudo sull’iPad](docs/COLLAUDO_FLUIDITA_EDITOR.md).
 
-Nel codice successivo alla 255 puoi recuperare una sottolineatura fatta durante la lettura di una scansione. Se compare il suggerimento in basso, tocca **Evidenzia** per applicarlo oppure chiudilo. Questa funzione richiede una beta successiva.
+**In sviluppo dopo la 257.** La [verifica successiva](https://github.com/sminikiller/NeuralNotes/actions/runs/49504075801) copre il ridisegno delle evidenziazioni, il primo tocco sopra un tratto colorato, le rotazioni di foto e testo, il trasferimento tra pagine e la ricerca con filtri nel quaderno. La guida di questo ramo include già queste modifiche.
 
 ## Funzioni disponibili
 
@@ -37,6 +37,7 @@ Cerca una funzione, segui i passaggi e prova l’esercizio su un quaderno di tes
 
 | Build | Progressi della consegna | Evidenza Apple |
 | --- | --- | --- |
+| 257 | Recupero della sottolineatura dopo il riconoscimento del testo, aggancio alle righe dei PDF e controlli dell’evidenziatore per modalità. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/49553137859) |
 | 255 | Scrittura su PDF e immagini, intensità dell’evidenziatore, anteprime del lazo e miniature. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250) |
 | 249 | Un cursore verticale per PowerPoint, movimento continuo e numero slide durante il trascinamento. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) |
 | 246 | Conversione locale delle slide con DeckCraft, controllo degli elementi animati, separazione dell’inchiostro tra pagine e preparazione aggiornata dei PDF delle presentazioni. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47103799140) |
@@ -159,7 +160,7 @@ Editor SwiftUI/UIKit e PencilKit, libreria SwiftData, PDFKit/Core Graphics, AVFo
 
 ## Aprire sul solo iPad
 
-Per usare NeuralNotes come app, installa la 255 da TestFlight. Per aprire il progetto in Swift Playgrounds, genera lo ZIP con `python tools/package_ipad.py` oppure scarica l’[archivio della verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49421401021). Decomprimi **NeuralNotes-iPad-0.33.2.zip** in una cartella separata e apri **NeuralNotes.swiftpm**.
+Per usare NeuralNotes come app, installa la 257 da TestFlight. Per aprire il progetto in Swift Playgrounds, genera lo ZIP con `python tools/package_ipad.py` oppure scarica l’[archivio della verifica Apple della 257](https://github.com/sminikiller/NeuralNotes/actions/runs/49495764778). Decomprimi **NeuralNotes-iPad-0.33.2.zip** in una cartella separata e apri **NeuralNotes.swiftpm**.
 
 Il nuovo Playground può avere un container diverso: non elimina né aggiorna automaticamente i quaderni del precedente. Esporta dalla vecchia versione e importa dalla sidebar un `.nnbackup` o una cartella `.nnbook`. Per cercare i pacchetti in una cartella usa Recupero quaderni → Importa quaderni da una cartella. Non selezionare il progetto `.swiftpm` nell’importatore di quaderni. Conserva l’originale finché la copia non è riaperta e controllata. Questo pacchetto non è un IPA firmato.
 

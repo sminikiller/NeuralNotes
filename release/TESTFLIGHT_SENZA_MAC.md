@@ -5,7 +5,7 @@ GitHub compila l’app con Xcode 27 su un Mac nel cloud, la firma con il certifi
 Questa è la **beta interna**: la usi tu (e chi aggiungi al team) per il collaudo sull'iPad.
 - Non passa dalla revisione di Apple.
 - Non richiede backend pubblico né pagine privacy.
-- La beta 255 è firmata con il profilo CloudKit Production e offre la sincronizzazione privata dei quaderni. La copia su iCloud Drive tramite File è disponibile separatamente. [Stato beta](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250) · [Collaudo iCloud](CLOUDKIT_SCHEMA.md).
+- La beta 257 è firmata con il profilo CloudKit Production e offre la sincronizzazione privata dei quaderni. La copia su iCloud Drive tramite File è disponibile separatamente. [Stato beta](https://github.com/sminikiller/NeuralNotes/actions/runs/49553137859) · [Collaudo iCloud](CLOUDKIT_SCHEMA.md).
 
 Restano attivi i backup su File, l'export nativo e il cloud dell'account, quando il servizio sarà pubblicato. La pubblicazione sull'App Store usa invece il percorso completo di [DELIVERY.md](DELIVERY.md).
 
