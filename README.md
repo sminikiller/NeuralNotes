@@ -10,6 +10,10 @@ Con **Evidenziatore → Parole** puoi recuperare una sottolineatura fatta mentre
 
 **In sviluppo dopo la 257.** La [verifica successiva](https://github.com/sminikiller/NeuralNotes/actions/runs/49504075801) copre il ridisegno delle evidenziazioni, il primo tocco sopra un tratto colorato, le rotazioni di foto e testo, il trasferimento tra pagine e la ricerca con filtri nel quaderno. La guida di questo ramo include già queste modifiche.
 
+**Libreria in sviluppo.** In una cartella o nei Preferiti, **Riprendi da qui** mostra fino a cinque quaderni recenti della sezione. Dopo un’eliminazione, l’avviso in basso indica il titolo del quaderno. Puoi scegliere **Annulla eliminazione** oppure aprire il **Cestino** e toccare il quaderno da ripristinare. L’avviso scompare anche se lo ripristini da un’altra finestra. VoiceOver indica preferiti, quaderni in primo piano e tag. I comandi della libreria si adattano alle dimensioni di testo per l’accessibilità.
+
+[Verifica del 15 dicembre 2026](https://github.com/sminikiller/NeuralNotes/actions/runs/49575762280) sul [codice verificato](https://github.com/sminikiller/NeuralNotes/tree/24ad5c977618d9b6662a9b6f296843a9f74af3c1) con Xcode 27. Sono passati 560 test Core, 328 nativi, 4 di interfaccia e la compilazione Release. Il pacchetto Playgrounds compilato con Xcode 26.6 ha superato la prova di avvio su simulatore iPad.
+
 ## Funzioni disponibili
 
 | Area | Cosa puoi fare |
