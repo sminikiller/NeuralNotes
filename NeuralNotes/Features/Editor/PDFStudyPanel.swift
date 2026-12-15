@@ -27,13 +27,17 @@ final class PDFStudyController: NSObject {
     var file: String?
     var hasSelection = false
     var outline: [OutlineRow] = []
-    var matches: [PDFSelection] = []
-    var finding = false
+    private(set) var matches: [PDFSelection] = []
+    private(set) var matchIndex: Int?
+    private(set) var moreMatches = false
+    private(set) var finding = false
     private(set) var currentIndex = 0
     private(set) var pageCount = 0
     @ObservationIgnored private(set) var markupPageVisits = 0
     @ObservationIgnored private var searchTerm = ""
+    @ObservationIgnored private var pendingSearch: Task<Void, Never>?
     @ObservationIgnored private weak var searchedDocument: PDFDocument?
+    @ObservationIgnored private weak var searchSelection: PDFSelection?
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private let annotationOwner = "NeuralNotes.study.\(UUID())"
     struct OutlineRow: Identifiable {
@@ -64,7 +68,8 @@ final class PDFStudyController: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)), name: .PDFViewPageChanged, object: view)
         observer = NotificationCenter.default.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak self, weak view] _ in
             Task { @MainActor [weak self, weak view] in
-                self?.hasSelection = view?.currentSelection != nil
+                guard let self, let view, self.view === view else { return }
+                self.hasSelection = view.currentSelection != nil
             }
         }
     }
@@ -105,29 +110,72 @@ final class PDFStudyController: NSObject {
         stopSearch()
     }
     private func stopSearch() {
-        searchedDocument?.cancelFindString()
+        pendingSearch?.cancel(); pendingSearch = nil
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidFindMatch, object: nil)
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidEndFind, object: nil)
+        searchedDocument?.cancelFindString()
+        // A manual selection may have replaced the last navigated result.
+        if let searchSelection, view?.currentSelection === searchSelection {
+            view?.currentSelection = nil
+            hasSelection = false
+        }
+        searchSelection = nil; matchIndex = nil; moreMatches = false
         searchedDocument = nil; finding = false; matches = []; view?.highlightedSelections = nil
     }
     func search(_ query: String) {
-        searchTerm = String(query.prefix(200)); stopSearch()
+        let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        guard term != searchTerm || searchedDocument !== view?.document else { return }
+        stopSearch()
+        searchTerm = term
+        scheduleSearch()
+    }
+    private func scheduleSearch() {
         guard searchTerm.count >= 2, let document = view?.document else { return }
         searchedDocument = document; finding = true
-        NotificationCenter.default.addObserver(self, selector: #selector(found(_:)), name: .PDFDocumentDidFindMatch, object: document)
-        NotificationCenter.default.addObserver(self, selector: #selector(ended(_:)), name: .PDFDocumentDidEndFind, object: document)
-        document.beginFindString(searchTerm, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        // Clear old results immediately. Only the new PDFKit scan is delayed.
+        pendingSearch = Task { [weak self, weak document] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled, let self, let document, self.searchedDocument === document else { return }
+            self.pendingSearch = nil
+            NotificationCenter.default.addObserver(self, selector: #selector(PDFStudyController.found(_:)), name: .PDFDocumentDidFindMatch, object: document)
+            NotificationCenter.default.addObserver(self, selector: #selector(PDFStudyController.ended(_:)), name: .PDFDocumentDidEndFind, object: document)
+            document.beginFindString(self.searchTerm, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        }
+    }
+    enum MatchDirection { case previous, next }
+    func showMatch(_ direction: MatchDirection) {
+        guard let view, let document = view.document, document === searchedDocument, !matches.isEmpty else { return }
+        let count = matches.count
+        let index: Int
+        if let matchIndex {
+            index = (matchIndex + (direction == .next ? 1 : count - 1)) % count
+        } else {
+            index = direction == .next ? 0 : count - 1
+        }
+        matchIndex = index
+        let selection = matches[index]
+        view.setCurrentSelection(selection, animate: true)
+        searchSelection = view.currentSelection
+        view.go(to: selection)
     }
     @objc private func found(_ notification: Notification) {
         guard let document = notification.object as? PDFDocument, document === searchedDocument,
               let selection = notification.userInfo?["PDFDocumentFoundSelection"] as? PDFSelection else { return }
-        guard matches.count < 200 else { document.cancelFindString(); finding = false; return }
+        guard matches.count < 200 else {
+            if !moreMatches { moreMatches = true; document.cancelFindString(); finding = false }
+            return
+        }
         selection.color = .systemOrange.withAlphaComponent(0.45); matches.append(selection)
         view?.highlightedSelections = matches
     }
     @objc private func ended(_ notification: Notification) { if (notification.object as? PDFDocument) === searchedDocument { finding = false } }
     func load(file: String, package: URL, index: Int, external: URL? = nil) {
-        guard let view, self.file != file || view.document == nil else { return }
+        guard let view else { return }
+        if self.file == file, let document = view.document {
+            // SwiftUI can reattach the same PDFView after detaching its observers.
+            if searchTerm.count >= 2, searchedDocument !== document { scheduleSearch() }
+            return
+        }
         installingDocument = true
         defer { installingDocument = false; capturePosition() }
         stopSearch()
@@ -146,7 +194,7 @@ final class PDFStudyController: NSObject {
         }
         if let root = view.document?.outlineRoot { visit(root, level: -1) }
         if let page = view.document?.page(at: min(max(0, index), max(0, (view.document?.pageCount ?? 1) - 1))) { view.go(to: page) }
-        search(searchTerm)
+        scheduleSearch()
     }
     func markups(kind: PDFMarkupKind, pages: [PageSnapshot]) -> [(UUID, PDFMarkup)] {
         guard let view, let selection = view.currentSelection, let document = view.document, let file else { return [] }
@@ -343,7 +391,6 @@ struct PDFStudyPanel: View {
     @State private var initialIndex = 0
     @State private var selectedFile = ""
     @State private var query = ""
-    @State private var matchIndex = 0
     @State private var importing = false
     @State private var externalURL: URL?
     @State private var slidePDF: URL?
@@ -389,10 +436,7 @@ struct PDFStudyPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pdfStudyPanel")
         .onAppear { restorePosition() }
-        .task(id: selectedFile + "|" + query) {
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            matchIndex = 0; controller.search(query)
-        }
+        .onChange(of: query, initial: true) { _, value in controller.search(value) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf] + Self.presentationTypes) { result in
             do { try openReference(result.get()); clipping = false } catch CocoaError.userCancelled { } catch { self.error = error.localizedDescription }
         }
@@ -471,12 +515,21 @@ struct PDFStudyPanel: View {
         }.font(.caption).buttonStyle(.bordered).padding(8).background(.bar)
     }
     private var searchControls: some View {
-        HStack {
+        let count = controller.matches.count
+        let total = String(count) + (controller.moreMatches ? "+" : "")
+        let spoken = controller.moreMatches ? "Mostrati i primi \(count) risultati" : (count == 1 ? "Un risultato" : "\(count) risultati")
+        return HStack {
             TextField(showingSlides ? "Cerca nelle slide" : "Cerca nel PDF", text: $query).textFieldStyle(.roundedBorder)
             if controller.finding { ProgressView().controlSize(.small) }
-            Text("\(controller.matches.count)").font(.caption.monospacedDigit())
-            Button("Precedente", systemImage: "chevron.up") { showMatch(-1) }.labelStyle(.iconOnly).disabled(controller.matches.isEmpty)
-            Button("Successivo", systemImage: "chevron.down") { showMatch(1) }.labelStyle(.iconOnly).disabled(controller.matches.isEmpty)
+            Group {
+                if let index = controller.matchIndex {
+                    Text("\(index + 1)/\(total)").accessibilityLabel("Risultato \(index + 1). \(spoken)")
+                } else {
+                    Text(total).accessibilityLabel(spoken)
+                }
+            }.font(.caption.monospacedDigit()).fixedSize()
+            Button("Precedente", systemImage: "chevron.up") { controller.showMatch(.previous) }.labelStyle(.iconOnly).disabled(count == 0)
+            Button("Successivo", systemImage: "chevron.down") { controller.showMatch(.next) }.labelStyle(.iconOnly).disabled(count == 0)
         }.padding(.horizontal, 8)
     }
     @ViewBuilder private var documentView: some View {
@@ -522,11 +575,6 @@ struct PDFStudyPanel: View {
             do { try await model.insertPDFSnippet(request) }
             catch { self.error = error.localizedDescription }
         }
-    }
-    private func showMatch(_ delta: Int) {
-        guard !controller.matches.isEmpty else { return }
-        matchIndex = (matchIndex + delta + controller.matches.count) % controller.matches.count
-        let selection = controller.matches[matchIndex]; controller.view?.setCurrentSelection(selection, animate: true); controller.view?.go(to: selection)
     }
     private func insertExcerpt() {
         guard let view = controller.view, let selection = view.currentSelection, let text = selection.string,

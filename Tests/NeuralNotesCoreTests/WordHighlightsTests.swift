@@ -19,8 +19,10 @@ final class WordHighlightsTests: XCTestCase {
             [CGPoint(x: -26, y: 0), CGPoint(x: 132, y: 0), CGPoint(x: 135, y: 95),
              CGPoint(x: -25, y: 96), CGPoint(x: -26, y: 1)]
         ]
+        let source = PageWords.StrokePicker.Source(words: dense)
         for trace in traces {
             let picker = PageWords.StrokePicker(groups: groups, start: trace[0])
+            let reused = PageWords.StrokePicker(base: source, groups: [groups[1]], start: trace[0])
             var box = CGRect.null, path: [CGPoint] = []
             for point in trace {
                 box = box.union(CGRect(origin: point, size: .zero)); path.append(point)
@@ -28,8 +30,31 @@ final class WordHighlightsTests: XCTestCase {
                 let result = picker.selection(trace: path, bounds: box)
                 XCTAssertEqual(result?.indices, expected?.indices)
                 XCTAssertEqual(result?.words, expected?.words)
+                let cached = reused.match(trace: path, bounds: box)
+                XCTAssertEqual(cached?.indices, expected?.indices)
+                XCTAssertEqual(cached?.words, expected?.words)
             }
         }
+    }
+
+    func testMovingInsideAWordKeepsTheSamePreviewUntilRangeOrSourceChanges() throws {
+        let base = PageWords.StrokePicker.Source(words: words)
+        let start = CGPoint(x: 125, y: 58)
+        func match(_ source: PageWords.StrokePicker.Source, _ end: CGPoint) throws -> PageWords.StrokePicker.Match {
+            let picker = PageWords.StrokePicker(base: source, groups: [], start: start)
+            let bounds = CGRect(origin: start, size: .zero).union(CGRect(origin: end, size: .zero))
+            return try XCTUnwrap(picker.match(trace: [start, end], bounds: bounds))
+        }
+        let first = try match(base, start)
+        XCTAssertEqual(first.indices, [1])
+        XCTAssertEqual(try match(base, CGPoint(x: 100, y: 70)), first)
+        let backwards = try match(base, CGPoint(x: 40, y: 60))
+        XCTAssertEqual(backwards.indices, [0, 1])
+        XCTAssertNotEqual(backwards, first)
+        let nextLine = try match(base, CGPoint(x: 40, y: 82))
+        XCTAssertEqual(nextLine.indices, [1, 2])
+        XCTAssertNotEqual(nextLine, backwards)
+        XCTAssertNotEqual(try match(.init(words: words), start), first)
     }
 
     private var words: [PageWord] {

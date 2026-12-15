@@ -120,30 +120,37 @@ public enum PageWords {
         return heights.isEmpty ? 12 : heights[heights.count / 2]
     }
 
-    /// Prepared once for a marker gesture. Preserve source/reading order and the
-    /// Lens scoring rules, including starts in the gap between two lines.
+    /// Reuse the spatial index of the immutable PDF/OCR word group across
+    /// gestures. Typed and diagram labels can change independently of that group.
     public struct StrokePicker {
-        private struct Group {
-            let words: [PageWord], firstIndex: Int?, line: CGFloat
-            private var rows: [Int: [Int]] = [:]
-            init(words: [PageWord], start: CGPoint) {
+        public final class Source: Sendable {
+            public let words: [PageWord]
+            fileprivate let line: CGFloat
+            private let rows: [Int: [Int]]
+
+            public init(words: [PageWord]) {
                 self.words = words
-                firstIndex = PageWords.word(at: start, in: words) ?? PageWords.nearest(to: start, in: words, within: 24)
                 line = PageWords.lineHeight(words)
-                guard firstIndex != nil, words.count > 64 else { return }
+                rows = Self.index(words)
+            }
+
+            private static func index(_ words: [PageWord]) -> [Int: [Int]] {
+                guard words.count > 64 else { return [:] }
+                var rows: [Int: [Int]] = [:]
                 for i in words.indices {
                     let r = words[i].rect
                     // Include both the underline tolerance and nearest-word halo.
                     guard let lo = row(r.minY - 24), let hi = row(r.maxY + max(24, 1.1 * r.height)),
-                          hi >= lo, hi - lo <= 16 else { rows = [:]; return }
+                          hi >= lo, hi - lo <= 16 else { return [:] }
                     for key in lo...hi { rows[key, default: []].append(i) }
                 }
+                return rows
             }
-            private func row(_ y: CGFloat) -> Int? {
+            private static func row(_ y: CGFloat) -> Int? {
                 y.isFinite && abs(y) < 1_000_000 ? Int(floor(y / 48)) : nil
             }
-            func endIndex(_ p: CGPoint) -> Int? {
-                guard !rows.isEmpty, let key = row(p.y) else {
+            fileprivate func wordIndex(at p: CGPoint) -> Int? {
+                guard !rows.isEmpty, let key = Self.row(p.y) else {
                     return PageWords.word(at: p, in: words) ?? PageWords.nearest(to: p, in: words, within: 24)
                 }
                 guard let candidates = rows[key] else { return nil }
@@ -151,22 +158,53 @@ public enum PageWords {
                     ?? PageWords.nearest(to: p, in: words, within: 24, candidates: candidates)
             }
         }
-        private let groups: [Group]
-        public init(groups: [[PageWord]], start: CGPoint) {
-            self.groups = groups.map { Group(words: $0, start: start) }
+
+        /// A moving Pencil can stay over the same word for many samples.
+        /// Compare the range first, before allocating all its indices and boxes.
+        public struct Match: Equatable {
+            fileprivate enum Members: Equatable {
+                case range(ClosedRange<Int>)
+                case loop([Int])
+            }
+            fileprivate let source: Source
+            fileprivate let members: Members
+            public static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.source === rhs.source && lhs.members == rhs.members
+            }
+            public var words: [PageWord] { source.words }
+            public var indices: [Int] {
+                switch members {
+                case .range(let range): return Array(range)
+                case .loop(let indices): return indices
+                }
+            }
         }
-        public func selection(trace: [CGPoint], bounds: CGRect) -> (words: [PageWord], indices: [Int])? {
+
+        private let groups: [(source: Source, first: Int?)]
+        public init(base: Source? = nil, groups: [[PageWord]], start: CGPoint) {
+            var sources: [Source] = []
+            if let base, !base.words.isEmpty { sources.append(base) }
+            for words in groups where !words.isEmpty { sources.append(Source(words: words)) }
+            self.groups = sources.map { ($0, $0.wordIndex(at: start)) }
+        }
+
+        public func match(trace: [CGPoint], bounds: CGRect) -> Match? {
             guard let first = trace.first, let last = trace.last else { return nil }
             let closed = PageWords.isClosed(trace, first: first, last: last, box: bounds)
-            for group in groups {
-                if closed && bounds.height > group.line * 2 {
-                    let indices = PageWords.inside(polygon: trace, in: group.words)
-                    if !indices.isEmpty { return (group.words, indices) }
-                } else if let a = group.firstIndex, let b = group.endIndex(last) {
-                    return (group.words, Array(min(a, b)...max(a, b)))
+            for (source, start) in groups {
+                if closed && bounds.height > source.line * 2 {
+                    let indices = PageWords.inside(polygon: trace, in: source.words)
+                    if !indices.isEmpty { return Match(source: source, members: .loop(indices)) }
+                } else if let a = start, let b = source.wordIndex(at: last) {
+                    return Match(source: source, members: .range(min(a, b)...max(a, b)))
                 }
             }
             return nil
+        }
+
+        public func selection(trace: [CGPoint], bounds: CGRect) -> (words: [PageWord], indices: [Int])? {
+            guard let result = match(trace: trace, bounds: bounds) else { return nil }
+            return (result.words, result.indices)
         }
     }
 

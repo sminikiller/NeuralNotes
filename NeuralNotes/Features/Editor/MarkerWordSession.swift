@@ -12,6 +12,7 @@ final class MarkerWordSession {
     private let pageID: UUID
     private let wordMode: Bool
     private var picker: PageWords.StrokePicker?
+    private var previewMatch: PageWords.StrokePicker.Match?
     private var traceBounds = CGRect.null
     private var ready: Bool
     private var trace: [CGPoint] = []
@@ -44,7 +45,7 @@ final class MarkerWordSession {
         guard wordMode, !ready, let start = trace.first, let page = model?.page, page.id == pageID else { return }
         ready = PageWordIndex.shared.isReady(page)
         if picker == nil || ready {
-            picker = PageWords.StrokePicker(groups: PageWordIndex.shared.groups(for: page), start: start)
+            picker = PageWordIndex.shared.strokePicker(for: page, start: start)
         }
     }
     func move(_ samples: [CGPoint]) {
@@ -59,7 +60,10 @@ final class MarkerWordSession {
         if thin { traceBounds = .null }
         for point in (thin ? trace : samples) { traceBounds = traceBounds.union(CGRect(origin: point, size: .zero)) }
         refreshWords()
-        if let selected = picker?.selection(trace: trace, bounds: traceBounds) {
+        let match = picker?.match(trace: trace, bounds: traceBounds)
+        guard match != previewMatch else { return }
+        previewMatch = match
+        if let selected = match {
             // Use the exact committed word rectangles and skip already-colored words.
             let pageBox = CGRect(x: 0, y: 0, width: page.width, height: page.height)
             let rects = selected.indices.map { selected.words[$0].rect.insetBy(dx: -1.5, dy: -1.5).intersection(pageBox) }

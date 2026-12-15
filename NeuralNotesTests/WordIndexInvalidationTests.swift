@@ -95,6 +95,67 @@ final class WordIndexInvalidationTests: XCTestCase {
             _ = await model.close()
         } catch { _ = await model.close(); throw error }
     }
+    @MainActor func testReopeningALayeredNotebookDuringOCRRetriesForTheNewEditorWithoutTouchingLockedText() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let first = EditorViewModel(workspace: workspace), second = EditorViewModel(workspace: workspace)
+        let gate = DeferredWordReader()
+        defer { Task { await gate.release() } }
+        let index = PageWordIndex { data in await gate.read(data) }
+        await first.open()
+        do {
+            let added = await first.performLayerOperation(.add("Appunti"))
+            XCTAssertTrue(added)
+            var label = TextElement(text: "Protetto")
+            label.layerID = try XCTUnwrap(first.drawingLayerID)
+            first.page?.texts = [label]
+            first.page?.lockedObjects = [label.id]; first.page?.objectOrder = [label.id]
+            first.drawingChanged()
+            let saved = await first.flush()
+            XCTAssertTrue(saved)
+            let page = try XCTUnwrap(first.page)
+            try PageValidation.validate(page)
+            index.prepare(page, model: first)
+            let start = Date().addingTimeInterval(10)
+            while index.isPreparing(page), !(await gate.started), Date() < start {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let started = await gate.started
+            XCTAssertTrue(started, "La copia per OCR non deve contenere riferimenti a oggetti rimossi.")
+            let closed = await first.close()
+            XCTAssertTrue(closed)
+            await second.open()
+            let reopened = try XCTUnwrap(second.page)
+            XCTAssertEqual(reopened.id, page.id)
+            second.chooseTool(.marker)
+            second.editWriting { $0.markerMode = .words; $0.markerSnapWords = true }
+            index.prepare(reopened, model: second)
+            second.offerMarkerRecovery([CGPoint(x: reopened.width * 0.15, y: reopened.height * 0.15)], index: index)
+            XCTAssertEqual(second.markerRecovery?.state, .reading)
+            let concurrent = await gate.calls
+            XCTAssertEqual(concurrent, 1)
+            await gate.release()
+            let done = Date().addingTimeInterval(10)
+            while index.isPreparing(reopened), Date() < done { try await Task.sleep(for: .milliseconds(20)) }
+            let calls = await gate.calls
+            XCTAssertEqual(calls, 2)
+            XCTAssertEqual(index.groups(for: reopened).first?.first?.text, "NUOVO")
+            XCTAssertEqual(second.markerRecovery?.state, .ready("NUOVO"))
+            XCTAssertEqual(second.page?.texts, [label])
+            XCTAssertEqual(second.page?.lockedObjects, [label.id])
+            XCTAssertEqual(second.page?.objectOrder, [label.id])
+            XCTAssertTrue(second.page?.pdfMarkups?.isEmpty ?? true)
+            _ = await second.close()
+        } catch {
+            if first.hasLease { _ = await first.close() }
+            if second.hasLease { _ = await second.close() }
+            throw error
+        }
+    }
+
     @MainActor func testMetadataSaveRetainsNoteOCRButNewInkEpochCannotReuseIt() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

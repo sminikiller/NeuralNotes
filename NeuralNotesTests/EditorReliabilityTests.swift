@@ -493,16 +493,87 @@ final class EditorReliabilityTests: XCTestCase {
             let original = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).pdfData { renderer in
                 for _ in 0..<2 { renderer.beginPage(); ("Entropia e calore" as NSString).draw(at: CGPoint(x: 40, y: 80), withAttributes: [.font: UIFont.systemFont(ofSize: 24)]) }
             }; try original.write(to: file)
-            let view = PDFView(), controller = PDFStudyController()
+            let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)), controller = PDFStudyController()
             controller.attach(view); controller.load(file: "attachments/search.pdf", package: model.workspace.package, index: 0)
+            defer { controller.detach() }
+            @MainActor func waitForMatches() async throws {
+                for _ in 0..<250 { if !controller.finding { break }; try await Task.sleep(for: .milliseconds(20)) }
+                XCTAssertFalse(controller.finding); XCTAssertEqual(controller.matches.count, 2)
+                XCTAssertEqual(view.highlightedSelections?.count, 2)
+                XCTAssertNil(controller.matchIndex)
+            }
+            @MainActor func check(_ direction: PDFStudyController.MatchDirection, page: Int) throws {
+                controller.showMatch(direction)
+                let document = try XCTUnwrap(view.document)
+                let selected = try XCTUnwrap(view.currentSelection?.pages.first)
+                XCTAssertEqual(document.index(for: selected), page - 1)
+                XCTAssertEqual(controller.matchIndex, page - 1)
+            }
+
             controller.search("entropia")
-            for _ in 0..<250 { if !controller.finding { break }; try await Task.sleep(for: .milliseconds(20)) }
-            XCTAssertFalse(controller.finding); XCTAssertEqual(controller.matches.count, 2)
-            XCTAssertEqual(view.highlightedSelections?.count, 2)
+            try await waitForMatches()
+            try check(.next, page: 1)
+            try check(.next, page: 2)
+            try check(.next, page: 1)
+            try check(.previous, page: 2)
+            controller.search(" entropia ")
+            XCTAssertFalse(controller.finding); XCTAssertEqual(controller.matchIndex, 1)
+
+            controller.search("assente")
+            XCTAssertTrue(controller.matches.isEmpty)
+            controller.showMatch(.next)
+            XCTAssertNil(controller.matchIndex); XCTAssertNil(view.currentSelection)
+            controller.search("calore")
+            try await waitForMatches()
+            try check(.previous, page: 2)
+            XCTAssertEqual(view.currentSelection?.string, "calore")
+            try check(.previous, page: 1)
+
+            controller.detach()
+            controller.attach(view)
+            controller.load(file: "attachments/search.pdf", package: model.workspace.package, index: 0)
+            try await waitForMatches()
+            try check(.next, page: 1)
+            try original.write(to: model.workspace.package.appendingPathComponent("attachments/second.pdf"))
+            controller.load(file: "attachments/second.pdf", package: model.workspace.package, index: 0)
+            XCTAssertTrue(controller.matches.isEmpty); XCTAssertNil(controller.matchIndex)
+            try await waitForMatches()
+            try check(.next, page: 1)
+            let first = try XCTUnwrap(view.document?.page(at: 0))
+            let manual = try XCTUnwrap(first.selection(for: NSRange(location: 0, length: 8)))
+            view.currentSelection = manual
             controller.search(""); XCTAssertTrue(controller.matches.isEmpty); XCTAssertTrue(view.highlightedSelections?.isEmpty ?? true)
-            XCTAssertEqual(try Data(contentsOf: file), original); controller.detach()
+            XCTAssertNil(controller.matchIndex); XCTAssertEqual(view.currentSelection?.string, "Entropia")
+            XCTAssertEqual(try Data(contentsOf: file), original)
         }
     }
+    @MainActor func testPDFSearchSignalsOnlyActualOverflowAndResetsBetweenQueries() async throws {
+        let folder = FileManager.default.temporaryDirectory
+        let file = folder.appendingPathComponent("search-limit-\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 600)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: file) { renderer in
+            renderer.beginPage()
+            let line = String(repeating: "abc def ", count: 10) as NSString
+            let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 8)]
+            for row in 0..<20 { line.draw(at: CGPoint(x: 10, y: 10 + row * 20), withAttributes: style) }
+            ("abc" as NSString).draw(at: CGPoint(x: 10, y: 430), withAttributes: style)
+        }
+        let view = PDFView(frame: bounds), controller = PDFStudyController()
+        controller.attach(view)
+        controller.load(file: file.lastPathComponent, package: folder, index: 0)
+        defer { controller.detach() }
+        for term in ["abc", "def"] {
+            controller.search(term)
+            XCTAssertFalse(controller.moreMatches)
+            let deadline = Date().addingTimeInterval(10)
+            while controller.finding, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(controller.finding)
+            XCTAssertEqual(controller.matches.count, 200)
+            XCTAssertEqual(controller.moreMatches, term == "abc")
+        }
+    }
+
     @MainActor func testZoomNavigatorUsesTheSameCanvasAndKeepsInkUntouched() async throws {
         try await fixture { model in
             let host = CanvasHost(canvas: model.canvas); host.model = model; host.surface.page = try XCTUnwrap(model.page)

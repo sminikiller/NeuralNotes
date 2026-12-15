@@ -28,9 +28,7 @@ final class RectangularMarkerSession {
         let previous = rectangles
         rectangles = box.isNull || box.width < 1 || box.height < 1 ? [] : [box]
         if snap, snapLines == nil, PageWordIndex.shared.isReady(page) {
-            let index = PageWordIndex.shared
-            let words = index.markerWords(page)
-            snapLines = RectangularMarker.LineIndex(words: words.isEmpty ? (index.groups(for: page).first ?? []) : words)
+            snapLines = PageWordIndex.shared.rectangleLines(for: page)
         }
         if let snapLines, !rectangles.isEmpty {
             let lines = snapLines.snapped(box)
@@ -48,8 +46,11 @@ final class RectangularMarkerSession {
         if let anchor = model.audio?.recordingAnchor {
             for i in shapes.indices { shapes[i].audioAnchor = StrokeAnchor(signature: "shape:\(shapes[i].id)", audioSessionID: anchor.0, seconds: anchor.1) }
         }
-        model.mutatePage("Evidenziatore rettangolare") { $0.shapes = ($0.shapes ?? []) + shapes }
+        // The OCR bitmap excludes shapes. Adding marker rectangles changes
+        // neither the scan nor its ink, including while recognition is pending.
+        model.mutatePage("Evidenziatore rettangolare", preservingRecognizedWords: true) {
+            $0.shapes = ($0.shapes ?? []) + shapes
+        }
         model.selectedIDs = Set(shapes.map(\.id)); model.rememberPalette()
-        model.prepareMarkerWords()
     }
 }

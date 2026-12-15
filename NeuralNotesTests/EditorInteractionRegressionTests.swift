@@ -140,6 +140,82 @@ final class EditorInteractionRegressionTests: XCTestCase {
         }
     }
 
+    @MainActor func testZoomedPhotoWordUpdatesOnlyIntersectingMarkerPixels() async throws {
+        try await fixture { model, host in
+            let photo = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 320)).image { output in
+                UIColor(red: 0.8, green: 0.9, blue: 1, alpha: 1).setFill()
+                output.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+                let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor.black]
+                ("Sole" as NSString).draw(at: CGPoint(x: 30, y: 25), withAttributes: style)
+                ("Luce" as NSString).draw(at: CGPoint(x: 30, y: 250), withAttributes: style)
+            }
+            let file = try await model.workspace.storeImage(try XCTUnwrap(photo.pngData()))
+            var image = ImageElement(file: file, width: 320, height: 320)
+            image.x = 100; image.y = 130
+            host.surface.package = model.workspace.package
+            model.editWriting { $0.markerMode = .freehand; $0.markerSnapWords = false; $0.markerWidth = 24; $0.markerOpacity = 0.6 }
+            model.chooseTool(.marker); model.ink = InkColor(0, 1, 1).color
+            model.page?.images = [image]
+            host.synchronizePage(); host.layoutIfNeeded()
+            host.canvas.zoomScale = 2; host.canvas.contentOffset = CGPoint(x: 180, y: 240); host.alignSurface()
+            let stroke = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            stroke.move([CGPoint(x: 120, y: 165), CGPoint(x: 350, y: 165)])
+            stroke.finish(cancelled: false)
+            let paper = host.paperDetail, overlay = host.markerReadability
+            @MainActor func display() {
+                host.synchronizePage(); paper.displayPaperIfNeeded(); overlay.layer.displayIfNeeded()
+            }
+            @MainActor func pixel(_ view: UIView, y: CGFloat) throws -> [Int] {
+                // Sample the opaque background inside the word box, clear of the glyphs.
+                let local = host.surface.convert(CGPoint(x: 200, y: y), to: view)
+                XCTAssertTrue(view.bounds.contains(local))
+                var bytes = [UInt8](repeating: 0, count: 4)
+                try bytes.withUnsafeMutableBytes { buffer in
+                    let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                    context.translateBy(x: -local.x, y: -local.y)
+                    view.layer.render(in: context)
+                }
+                XCTAssertEqual(bytes[3], 255)
+                return bytes.map(Int.init)
+            }
+            display()
+            XCTAssertFalse(paper.isHidden); XCTAssertFalse(overlay.isHidden)
+            let original = try pixel(paper, y: 390), cyan = try pixel(overlay, y: 165)
+            XCTAssertGreaterThan(original[2], 230); XCTAssertLessThan(original[0], 230)
+            XCTAssertLessThan(cyan[0], original[0] - 40); XCTAssertGreaterThan(cyan[2], 220)
+            let redraws = paper.redrawRequests, paints = overlay.paintCount, builds = overlay.compositionBuilds
+            let words = [PageWord(text: "Luce", rect: CGRect(x: 130, y: 380, width: 90, height: 20)),
+                         PageWord(text: "Sole", rect: CGRect(x: 130, y: 155, width: 90, height: 20))]
+            let before = try XCTUnwrap(model.page)
+            model.ink = InkColor(1, 1, 0).color
+            model.highlightWords((words, [0])); display()
+            var moved = try XCTUnwrap(model.page)
+            let damage = try XCTUnwrap(moved.addedWordDamage(since: before))
+            XCTAssertTrue(damage.contains(words[0].rect)); XCTAssertFalse(damage.intersects(words[1].rect))
+            moved.images[0].x += 10
+            XCTAssertNil(moved.addedWordDamage(since: before))
+            let yellow = try pixel(paper, y: 390)
+            XCTAssertLessThan(yellow[2], original[2] - 40)
+            XCTAssertEqual(try pixel(overlay, y: 165), cyan)
+            XCTAssertEqual(paper.redrawRequests, redraws)
+            XCTAssertEqual(overlay.paintCount, paints); XCTAssertEqual(overlay.compositionBuilds, builds)
+
+            model.highlightWords((words, [0, 1])); display()
+            XCTAssertEqual(model.page?.pdfMarkups?.count, 2)
+            XCTAssertEqual(paper.redrawRequests, redraws)
+            XCTAssertGreaterThan(overlay.paintCount, paints); XCTAssertGreaterThan(overlay.compositionBuilds, builds)
+            let mixed = try pixel(overlay, y: 165)
+            XCTAssertLessThan(mixed[2], cyan[2] - 40)
+            XCTAssertLessThan(mixed[0], yellow[0] - 40)
+            XCTAssertEqual(try pixel(paper, y: 390), yellow)
+            await model.performUndo(); display()
+            XCTAssertEqual(try pixel(overlay, y: 165), cyan)
+            XCTAssertEqual(try pixel(paper, y: 390), yellow)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+        }
+    }
+
     @MainActor func testMixedSelectionMotionLeavesTheOriginalInkAndObjectsUntouchedUntilCommit() async throws {
         try await fixture { model, host in
             let shape = ShapeElement(kind: .rectangle, x: 90, y: 70, width: 230, height: 100)

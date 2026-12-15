@@ -191,7 +191,9 @@ extension PageSnapshot {
     /// Only appended highlights can keep the earlier paper pixels. Undo,
     /// restyling, page changes and moving any object require a full refresh.
     func addedWordDamage(since previous: Self) -> CGRect? {
-        guard pdfFile != nil, layers == nil, let marks = pdfMarkups else { return nil }
+        // Both scanned photos and PDFs paint word highlights above the source
+        // pixels. Redrawing the new rectangles restores the same stacking order.
+        guard pdfFile != nil || !images.isEmpty, layers == nil, let marks = pdfMarkups else { return nil }
         let old = previous.pdfMarkups ?? []
         guard marks.count > old.count, marks.starts(with: old) else { return nil }
         var original = self

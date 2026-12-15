@@ -22,9 +22,9 @@ public enum RectangularMarker {
         LineIndex(words: words).snapped(rect)
     }
 
-    /// Build once per drag. Skip rows outside the selection without scanning
+    /// Reuse across drags. Skip rows outside the selection without scanning
     /// or sorting the whole PDF page again for every point.
-    public struct LineIndex {
+    public struct LineIndex: Sendable {
         private let boxes: [CGRect]
         public init(words: [PageWord]) {
             boxes = words.map(\.rect).filter {

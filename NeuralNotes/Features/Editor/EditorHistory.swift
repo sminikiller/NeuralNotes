@@ -62,7 +62,7 @@ extension EditorViewModel {
             cost: (before.drawing?.count ?? 0) + (after.drawing?.count ?? 0) + metadata * 2)
     }
 
-    func mutatePage(_ label: String, _ action: (inout PageSnapshot) -> Void) {
+    func mutatePage(_ label: String, preservingRecognizedWords: Bool = false, _ action: (inout PageSnapshot) -> Void) {
         cancelHandwriting()
         finishInkGesture()
         commitTextEdit()
@@ -71,7 +71,8 @@ extension EditorViewModel {
         let original = value
         action(&value)
         value = LayerObjectEdits.restricted(value, from: original, activeLayerID: activeLayerID ?? original.id)
-        value.pruneObjectReferences(); page = value; recordEdit(before, label: label); drawingChanged()
+        value.pruneObjectReferences(); page = value; recordEdit(before, label: label)
+        drawingChanged(preservingRecognizedWords: preservingRecognizedWords)
     }
 
     func recordOrder(_ before: [UUID], selectedBefore: UUID?, label: String) {
