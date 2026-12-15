@@ -29,6 +29,52 @@ final class CloudAndIndexTests: XCTestCase {
         let stale = try await workspace.storeAutomaticOCR(pageID: page.id, revision: 1, text: "Vecchio testo"); XCTAssertFalse(stale)
         let changed = try await workspace.indexedChunks(); XCTAssertTrue(changed.isEmpty)
     }
+    func testLibrarySearchIdentityUsesTrimmedTextKindAndFolder() throws {
+        XCTAssertNil(LibrarySearchRequest("   \n"))
+        XCTAssertNil(LibrarySearchRequest(" x "))
+        XCTAssertEqual(LibrarySearchRequest(inDocument: " x ", kind: .pdf)?.text, "x")
+        XCTAssertNil(LibrarySearchRequest(inDocument: "   "))
+        let folder = UUID()
+        let request = try XCTUnwrap(LibrarySearchRequest("  algebra\n", kind: .text, folderID: folder))
+        XCTAssertEqual(request.text, "algebra")
+        XCTAssertEqual(request, LibrarySearchRequest("algebra", kind: .text, folderID: folder))
+        XCTAssertNotEqual(request, LibrarySearchRequest("geometria", kind: .text, folderID: folder))
+        XCTAssertNotEqual(request, LibrarySearchRequest("algebra", kind: .pdf, folderID: folder))
+        XCTAssertNotEqual(request, LibrarySearchRequest("algebra", kind: .text, folderID: UUID()))
+        XCTAssertNotEqual(request, LibrarySearchRequest("algebra", kind: .text))
+    }
+
+    func testLibrarySearchLimitsMatchingChunksAfterFilteringAndKeepsSource() async throws {
+        let (root, _, workspace, book) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        var page = try await workspace.addPage()
+        page.revision = 1
+        page.texts = [TextElement(text: "Algebra nel testo")]
+        page.recognizedText = "Geometria\nALGEBRA a mano\nAlgebra ancora"
+        page = try await workspace.save(page, drawing: Data([1]))
+        let request = try XCTUnwrap(LibrarySearchRequest("  algebra ", kind: .handwriting))
+        let hits = try await request.matches(in: workspace, limit: 1)
+        XCTAssertEqual(hits.map(\.text), ["ALGEBRA a mano"])
+        XCTAssertEqual(hits.first?.reference, SourceReference(documentID: book.documentID, pageID: page.id, pageRevision: page.revision))
+        let allKinds = try XCTUnwrap(LibrarySearchRequest("algebra"))
+        let all = try await allKinds.matches(in: workspace, limit: 200)
+        XCTAssertEqual(all.map(\.text), ["Algebra nel testo", "ALGEBRA a mano", "Algebra ancora"])
+        let none = try await allKinds.matches(in: workspace, limit: 0)
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    func testCancelledLibrarySearchStopsEvenWithAWarmIndex() async throws {
+        let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await workspace.addPage()
+        _ = try await workspace.indexedChunks()
+        let request = try XCTUnwrap(LibrarySearchRequest("algebra"))
+        let job = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await request.matches(in: workspace, limit: 200)
+        }
+        do { _ = try await job.value; XCTFail("Cancelled search completed") }
+        catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     func testCloudSnapshotReplacementRetainsBackupAndRejectsConcurrentLocalChange() async throws {
         let (root, _, workspace, book) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         var page = try await workspace.addPage(); page.revision = 1; page.texts = [TextElement(text: "Originale")]

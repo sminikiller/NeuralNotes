@@ -36,6 +36,12 @@ final class MarkerReadabilityOverlay: UIView {
         endPen()
         guard !isHidden, !patches.isEmpty else { return }
         previousPoint = point; liveWidth = max(1, width) + 2 / zoom
+        // A dot may never generate a moved sample. Reveal the Pencil tip on
+        // contact, then replace this opening with the rounded path on motion.
+        let dot = CGRect(x: point.x - liveWidth / 2, y: point.y - liveWidth / 2, width: liveWidth, height: liveWidth)
+        if visiblePatches.contains(where: { $0.intersects(dot) }) {
+            reveal(CGPath(ellipseIn: dot, transform: nil))
+        }
     }
     func revealPen(_ samples: [CGPoint]) {
         guard var last = previousPoint, !samples.isEmpty, !isHidden else { return }
@@ -53,10 +59,12 @@ final class MarkerReadabilityOverlay: UIView {
         }
         previousPoint = last
         guard changed, let penTrace else { return }
+        reveal(penTrace.copy(strokingWithWidth: liveWidth, lineCap: .round, lineJoin: .round, miterLimit: 2))
+    }
+    private func reveal(_ opening: CGPath) {
         let transform = CGAffineTransform(scaleX: zoom, y: zoom).translatedBy(x: -origin.x, y: -origin.y)
         let path = CGMutablePath()
         path.addRect(bounds)
-        let opening = penTrace.copy(strokingWithWidth: liveWidth, lineCap: .round, lineJoin: .round, miterLimit: 2)
         path.addPath(opening, transform: transform)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         penMask.frame = bounds; penMask.fillRule = .evenOdd; penMask.path = path
@@ -103,13 +111,20 @@ final class MarkerReadabilityOverlay: UIView {
         let at = CGPoint(x: (visible.minX - host.surface.frame.minX) / nextZoom, y: (visible.minY - host.surface.frame.minY) / nextZoom)
         let inkChanged = forceInk || generation != model.inkDisplayGeneration || page?.id != model.page?.id
         let viewport = CGRect(origin: at, size: CGSize(width: visible.width / nextZoom, height: visible.height / nextZoom))
-        var changed = page?.hasSamePaperContent(as: host.surface.page) != true || !region.insetBy(dx: -0.001, dy: -0.001).contains(viewport) || zoom != nextZoom
+        var changed = !region.insetBy(dx: -0.001, dy: -0.001).contains(viewport) || zoom != nextZoom
+        var dirty = CGRect.null
+        if !changed, page?.hasSamePaperContent(as: host.surface.page) != true {
+            // A word appended away from every freehand patch is already
+            // painted by the paper. Keep this overlay's other pixels intact.
+            if let page, let damage = host.surface.page.addedWordDamage(since: page) {
+                dirty = damage
+            } else { changed = true }
+        }
         var excluded = host.surface.allHiddenObjectIDs
         if let id = host.surface.hiddenObjectID { excluded.insert(id) }
         if excluded != hiddenObjects || hiddenText != host.surface.hiddenTextID {
             hiddenObjects = excluded; hiddenText = host.surface.hiddenTextID; changed = true
         }
-        var dirty = CGRect.null
         if inkChanged {
             let next = host.canvas.drawing
             // Only a native pen gesture with a known baseline can reuse the
@@ -120,7 +135,7 @@ final class MarkerReadabilityOverlay: UIView {
                drawing.strokes.count == start || lastAppend == model.inkGestureGeneration,
                next.strokes.dropFirst(start).allSatisfy({ $0.ink.inkType != .marker }) {
                 let tail = next.strokes.dropFirst(start).reduce(CGRect.null) { $0.union($1.renderBounds) }
-                dirty = lastAppend == model.inkGestureGeneration ? lastTail.union(tail) : tail
+                dirty = dirty.union(lastAppend == model.inkGestureGeneration ? lastTail.union(tail) : tail)
                 lastTail = tail; lastAppend = model.inkGestureGeneration
             } else {
                 lastAppend = nil; lastTail = .null

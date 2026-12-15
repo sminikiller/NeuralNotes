@@ -6,16 +6,33 @@ struct DocumentSearchPanel: View {
     let model: EditorViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var results: [IndexedChunk] = []
+    private struct SearchKey: Equatable {
+        let request: LibrarySearchRequest
+        let semantic: Bool
+        let indexVersion: Int
+    }
+    private struct Response {
+        let key: SearchKey
+        let hits: [IndexedChunk]
+        let failure: String?
+    }
+    @State private var response: Response?
+    @State private var kind: SearchContentKind?
+    @State private var indexVersion = 0
     @State private var attachments: [Attachment] = []
     @State private var error: String?
     @State private var shareURL: URL?
     @State private var sharing = false
     @State private var semantic = false
     @State private var indexing: String?
-    @State private var searchGeneration = UUID()
+
+    private var searchKey: SearchKey? {
+        guard let request = LibrarySearchRequest(inDocument: query, kind: semantic ? nil : kind) else { return nil }
+        return SearchKey(request: request, semantic: semantic, indexVersion: indexVersion)
+    }
 
     var body: some View {
+        let key = searchKey
         NavigationStack {
             List {
                 if let indexing { Section { HStack { ProgressView(); Text(indexing).font(.caption) } } }
@@ -23,19 +40,7 @@ struct DocumentSearchPanel: View {
                     Toggle("Cerca per significato con il modello locale", isOn: $semantic)
                     if semantic { Text("Usa gli embedding italiani disponibili nel sistema. La disponibilità dipende dai modelli installati.").font(.caption) }
                 }
-                if !query.isEmpty {
-                    Section("Risultati nel documento") {
-                        ForEach(Array(results.enumerated()), id: \.offset) { row in
-                            Button { Task { await navigate(row.element.reference) } } label: {
-                                VStack(alignment: .leading) {
-                                    SearchResultText(text: row.element.text, query: query)
-                                    Text(location(row.element.reference)).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        if results.isEmpty { Text("Nessun risultato. Per gli appunti a mano esegui prima OCR.").foregroundStyle(.secondary) }
-                    }
-                }
+                if let key, indexVersion > 0 || error == nil { searchResults(for: key) }
                 Section("Allegati originali") {
                     ForEach(attachments) { attachment in
                         Button(attachment.originalName, systemImage: "paperclip") {
@@ -49,11 +54,56 @@ struct DocumentSearchPanel: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle("Ricerca e allegati")
-            .searchable(text: $query, prompt: "Testo, OCR, PDF e trascrizioni")
-            .task(id: query + (semantic ? ":semantic" : ":text")) { await search() }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Testo, OCR, PDF e trascrizioni")
+            .task(id: key) { await search(key) }
             .task { await prepare() }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } } }
             .sheet(isPresented: $sharing) { if let shareURL { ShareDocument(url: shareURL) } }
+        }
+    }
+
+    @ViewBuilder private func searchResults(for key: SearchKey) -> some View {
+        Section("Risultati nel documento") {
+            if !key.semantic {
+                Picker("Contenuto", selection: $kind) {
+                    Text("Tutto").tag(nil as SearchContentKind?)
+                    ForEach(SearchContentKind.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                }.pickerStyle(.menu).accessibilityIdentifier("documentSearchFilter")
+            }
+            if let response, response.key == key {
+                if let failure = response.failure {
+                    Text(failure).foregroundStyle(.red)
+                } else if response.hits.isEmpty {
+                    if indexing != nil {
+                        Text("Nessun risultato nelle pagine già lette.").foregroundStyle(.secondary)
+                    } else if key.request.kind != nil {
+                        Button("Nessun risultato. Cerca in tutti i contenuti") { kind = nil }
+                            .accessibilityIdentifier("documentSearchClearFilter")
+                    } else {
+                        Text("Nessun risultato. Per cercare nella grafia esegui l’OCR.").foregroundStyle(.secondary)
+                    }
+                } else {
+                    if !key.semantic && response.hits.count == 200 {
+                        Text("Primi 200 risultati. Restringi la ricerca con il filtro Contenuto.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(response.hits.indices, id: \.self) { index in
+                        let hit = response.hits[index]
+                        Button {
+                            guard key == searchKey else { return }
+                            Task { await navigate(hit.reference, key: key) }
+                        } label: {
+                            VStack(alignment: .leading) {
+                                SearchResultText(text: hit.text, query: key.request.text)
+                                Text(resultLocation(hit))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.accessibilityIdentifier("documentSearchHit-\(index)")
+                    }
+                }
+            } else {
+                ProgressView("Ricerca nel quaderno…")
+            }
         }
     }
 
@@ -61,7 +111,15 @@ struct DocumentSearchPanel: View {
     /// PDF pages that were not read at import, so numbers, names and terms are found.
     private func prepare() async {
         if let pending = model.pendingSearchQuery { model.pendingSearchQuery = nil; query = pending }
-        guard await model.flush() else { return }
+        guard await model.flush() else {
+            error = model.error ?? "Impossibile salvare la pagina prima della ricerca."
+            return
+        }
+        // Load attachments once. Opening the panel without typing should not
+        // read and filter the entire notebook's search index.
+        do { attachments = try await model.workspace.catalog().attachments }
+        catch { self.error = error.localizedDescription }
+        indexVersion += 1
         var batch: [(pageID: UUID, revision: Int, text: String)] = []
         defer { indexing = nil }
         do {
@@ -75,7 +133,7 @@ struct DocumentSearchPanel: View {
                 if batch.count >= 50 { _ = try await model.workspace.storePDFText(batch); batch = [] }
             }
             if !batch.isEmpty { _ = try await model.workspace.storePDFText(batch) }
-            if !query.isEmpty { await search() }
+            if !missing.isEmpty { indexVersion += 1 }
         } catch is CancellationError {
             // Completed batches persist; the next opening resumes the rest.
         } catch {
@@ -83,26 +141,34 @@ struct DocumentSearchPanel: View {
         }
     }
 
-    private func search() async {
-        let input = query, useSemantic = semantic
-        let generation = UUID(); searchGeneration = generation
-        error = nil
+    private func search(_ key: SearchKey?) async {
+        guard !Task.isCancelled, key == searchKey else { return }
+        response = nil
+        guard let key, key.indexVersion > 0 else { return }
         do {
-            if !input.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
-            guard await model.flush() else { return }
-            attachments = try await model.workspace.catalog().attachments
-            let id = try await model.workspace.manifest().documentID
-            let chunks = try await FileDocumentIndexingService(workspace: model.workspace, id: id).index(documentID: id)
-            try Task.checkCancellation()
-            let selected: [IndexedChunk]
-            if input.isEmpty { selected = [] }
-            else if useSemantic {
-                selected = try await SemanticRetrievalService(embeddings: AppleEmbeddingService()).retrieve(question: input, from: chunks, limit: 12)
-            } else { selected = Array(chunks.lazy.filter { $0.text.localizedStandardContains(input) }.prefix(200)) }
-            try Task.checkCancellation()
-            guard generation == searchGeneration, input == query, useSemantic == semantic else { return }; results = selected
+            try await Task.sleep(for: .milliseconds(200))
+            let hits: [IndexedChunk]
+            if key.semantic {
+                let chunks = try await model.workspace.indexedChunks()
+                try Task.checkCancellation()
+                hits = try await SemanticRetrievalService(embeddings: AppleEmbeddingService())
+                    .retrieve(question: key.request.text, from: chunks, limit: 12)
+            } else {
+                hits = try await key.request.matches(in: model.workspace, limit: 200)
+            }
+            guard !Task.isCancelled, key == searchKey else { return }
+            response = Response(key: key, hits: hits, failure: nil)
         } catch is CancellationError { }
-        catch { self.error = error.localizedDescription }
+        catch {
+            guard !Task.isCancelled, key == searchKey else { return }
+            response = Response(key: key, hits: [], failure: error.localizedDescription)
+        }
+    }
+
+    private func resultLocation(_ hit: IndexedChunk) -> String {
+        let source = location(hit.reference)
+        guard let kind = hit.kind, kind != .audio else { return source }
+        return source + " · " + kind.title
     }
 
     private func location(_ source: SourceReference) -> String {
@@ -111,10 +177,14 @@ struct DocumentSearchPanel: View {
         return "Documento"
     }
 
-    private func navigate(_ source: SourceReference) async {
+    private func navigate(_ source: SourceReference, key: SearchKey) async {
+        guard key == searchKey else { return }
         if let id = source.pageID, let page = model.pages.first(where: { $0.id == id }) {
             await model.select(page)
-            if model.page?.id == id { model.searchFocus = SearchFocusRequest(pageID: id, query: String(query.prefix(200))); dismiss() }
+            if model.page?.id == id, key.request == searchKey?.request, key.semantic == semantic {
+                model.searchFocus = SearchFocusRequest(pageID: id, query: String(key.request.text.prefix(200)))
+                dismiss()
+            }
         }
         else if let id = source.audioSessionID, let session = model.audio?.sessions.first(where: { $0.id == id }) {
             await model.audio?.play(session, at: source.seconds ?? 0)

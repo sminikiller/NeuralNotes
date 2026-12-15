@@ -37,8 +37,8 @@ final class MarkerCompositionCache {
     }
     func drawLiveMarker(page: PageSnapshot, baseline: PKDrawing, token: UUID, footprint: CGPath,
                         color: UIColor, opacity: CGFloat = WritingOptions.defaultMarkerOpacity, package: URL, bounds: CGRect, scale: CGFloat, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
-        draw(page: page, baseline: baseline, token: token, delta: PKDrawing(), package: package,
-            bounds: bounds, scale: scale, hiddenIDs: [], hiddenTextID: nil, in: context, pdfMode: pdfMode)
+        drawBase(page: page, baseline: baseline, token: token, package: package,
+            bounds: bounds, scale: scale, hiddenIDs: [], hiddenTextID: nil, pdfMode: pdfMode)
         context.saveGState(); context.setBlendMode(.multiply)
         context.setFillColor(color.withAlphaComponent(opacity).cgColor); context.addPath(footprint); context.fillPath()
         context.restoreGState()
@@ -47,6 +47,26 @@ final class MarkerCompositionCache {
     }
     func draw(page: PageSnapshot, baseline: PKDrawing, token: UUID, delta: PKDrawing, package: URL,
               bounds: CGRect, scale: CGFloat, hiddenIDs: Set<UUID>, hiddenTextID: UUID?, in context: CGContext, pdfMode: PDFRenderMode = .vector) {
+        drawBase(page: page, baseline: baseline, token: token, package: package,
+            bounds: bounds, scale: scale, hiddenIDs: hiddenIDs, hiddenTextID: hiddenTextID, pdfMode: pdfMode)
+        guard !delta.strokes.isEmpty else { pens?.draw(in: bounds); return }
+        let area = delta.bounds.insetBy(dx: -2, dy: -2).intersection(bounds)
+        guard !area.isNull, !area.isEmpty else { pens?.draw(in: bounds); return }
+        let newMarkers = delta.strokes.filter { $0.ink.inkType == .marker }
+        if !newMarkers.isEmpty {
+            LegibleInkRenderer.draw(PKDrawing(strokes: newMarkers), in: context, bounds: area, scale: scale)
+        }
+        pens?.draw(in: bounds)
+        if newMarkers.count < delta.strokes.count {
+            let newPens = delta.strokes.filter { $0.ink.inkType != .marker }
+            LegibleInkRenderer.draw(PKDrawing(strokes: newPens), in: context, bounds: area, scale: scale)
+        }
+    }
+
+    // Keep paper and markers separate from ordinary ink. Rendering pens into
+    // both layers doubles the first rasterization and darkens antialiased edges.
+    private func drawBase(page: PageSnapshot, baseline: PKDrawing, token: UUID, package: URL,
+                          bounds: CGRect, scale: CGFloat, hiddenIDs: Set<UUID>, hiddenTextID: UUID?, pdfMode: PDFRenderMode) {
         let limitedScale = max(0.05, min(scale, sqrt(2_000_000 / max(1, bounds.width * bounds.height))))
         // Resident-only overlays invalidate explicitly on a display notification.
         // A tile arriving between two Pencil samples must not rebuild the viewport.
@@ -56,19 +76,20 @@ final class MarkerCompositionCache {
             self.hiddenIDs = hiddenIDs; self.hiddenTextID = hiddenTextID; builds += 1
             self.pdfVersion = nextPDFVersion; self.pdfMode = pdfMode
             let format = UIGraphicsImageRendererFormat(); format.scale = limitedScale
+            var markers: [PKStroke] = [], ordinary: [PKStroke] = []
+            for stroke in baseline.strokes where stroke.renderBounds.intersects(bounds) {
+                if stroke.ink.inkType == .marker { markers.append(stroke) }
+                else { ordinary.append(stroke) }
+            }
             base = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
                 let target = renderer.cgContext; target.translateBy(x: -bounds.minX, y: -bounds.minY)
                 PageRenderer.draw(page, package: package, in: target, hidingTextID: hiddenTextID, hidingObjectIDs: hiddenIDs, pdfMode: pdfMode)
-                LegibleInkRenderer.draw(baseline, in: target, bounds: bounds, scale: limitedScale)
+                if !markers.isEmpty {
+                    LegibleInkRenderer.draw(PKDrawing(strokes: markers), in: target, bounds: bounds, scale: limitedScale)
+                }
             }
-            let ordinary = PKDrawing(strokes: baseline.strokes.filter { $0.ink.inkType != .marker && $0.renderBounds.intersects(bounds) })
-            pens = ordinary.strokes.isEmpty ? nil : PaperInk.image(ordinary, from: bounds, scale: limitedScale)
+            pens = ordinary.isEmpty ? nil : PaperInk.image(PKDrawing(strokes: ordinary), from: bounds, scale: limitedScale)
         }
         base?.draw(in: bounds)
-        guard !delta.strokes.isEmpty else { return }
-        let area = delta.bounds.insetBy(dx: -2, dy: -2).intersection(bounds)
-        guard !area.isNull, !area.isEmpty else { return }
-        LegibleInkRenderer.draw(delta, in: context, bounds: area, scale: scale)
-        if delta.strokes.contains(where: { $0.ink.inkType == .marker }) { pens?.draw(in: bounds) }
     }
 }

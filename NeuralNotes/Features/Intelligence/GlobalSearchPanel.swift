@@ -7,9 +7,7 @@ struct GlobalSearchPanel: View {
     let open: (Notebook, SourceReference, String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var hits: [Hit] = []
-    @State private var busy = false
-    @State private var error: String?
+    @State private var response: SearchResponse?
     @State private var kind: SearchContentKind?
     @State private var onlyFolder = false
     @State private var indexer = LibraryOCRIndexer()
@@ -20,23 +18,33 @@ struct GlobalSearchPanel: View {
         let notebook: Notebook
         let chunk: IndexedChunk
     }
+    private struct SearchResponse {
+        let request: LibrarySearchRequest
+        let hits: [Hit]
+        let error: String?
+    }
+    private static let resultLimit = 200
+
     var body: some View {
+        let request = searchRequest
         NavigationStack {
             List {
                 indexingPreferences
                 indexControls
                 filters
-                results
+                results(for: request)
             }.navigationTitle("Cerca negli appunti")
                 .searchable(text: $query, prompt: "Tutti i quaderni")
                 .task(id: spotlight) { await SpotlightIndexer.shared.update(library) }
-                .task(id: searchKey) { await search() }
+                .task(id: request) { await search(request) }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } } }
                 .onDisappear { indexer.stop() }
         }
     }
 
-    private var searchKey: String { query + "|" + (kind?.rawValue ?? "all") + "|\(onlyFolder)" }
+    private var searchRequest: LibrarySearchRequest? {
+        LibrarySearchRequest(query, kind: kind, folderID: onlyFolder ? library.currentFolderID : nil)
+    }
 
     @ViewBuilder private var indexingPreferences: some View {
         Toggle("Indicizza la grafia nelle pause di scrittura", isOn: $automaticOCR)
@@ -67,47 +75,63 @@ struct GlobalSearchPanel: View {
         if library.currentFolderID != nil { Toggle("Solo questa cartella e sottocartelle", isOn: $onlyFolder) }
     }
 
-    @ViewBuilder private var results: some View {
-        if busy { ProgressView("Ricerca nei quaderni…") }
-        if let error { Text(error).foregroundStyle(.orange) }
-        ForEach(hits) { hit in resultButton(hit) }
-        if !busy && hits.isEmpty {
-            Text(query.count < 2 ? "Cerca almeno due caratteri in testi, PDF, OCR e trascrizioni di tutti i quaderni." : "Nessun risultato.")
+    @ViewBuilder private func results(for request: LibrarySearchRequest?) -> some View {
+        if let request {
+            if let response, response.request == request {
+                if let error = response.error { Text(error).foregroundStyle(.orange) }
+                ForEach(response.hits) { hit in resultButton(hit, request: request) }
+                if response.hits.isEmpty && response.error == nil {
+                    if request.kind != nil || request.folderID != nil {
+                        Button("Nessun risultato. Rimuovi i filtri") { kind = nil; onlyFolder = false }
+                    } else {
+                        Text("Nessun risultato.").foregroundStyle(.secondary)
+                    }
+                } else if response.hits.count == Self.resultLimit {
+                    Text("Limite di \(Self.resultLimit) risultati raggiunto. Restringi la ricerca con i filtri.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                ProgressView("Ricerca nei quaderni…")
+            }
+        } else {
+            Text("Cerca almeno due caratteri in testi, PDF, OCR e trascrizioni.")
                 .foregroundStyle(.secondary)
         }
     }
 
-    private func resultButton(_ hit: Hit) -> some View {
+    private func resultButton(_ hit: Hit, request: LibrarySearchRequest) -> some View {
         Button {
-            dismiss(); open(hit.notebook, hit.chunk.reference, query)
+            guard request == searchRequest else { return }
+            dismiss(); open(hit.notebook, hit.chunk.reference, request.text)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(hit.notebook.title).font(.headline)
-                SearchResultText(text: hit.chunk.text, query: query)
+                SearchResultText(text: hit.chunk.text, query: request.text)
                 if let time = hit.chunk.reference.seconds { Text("Audio · \(TranscriptText.clock(time))").font(.caption) }
-                else { Text("Pagina del quaderno").font(.caption).foregroundStyle(.secondary) }
+                else { Text(hit.chunk.kind?.title ?? "Pagina del quaderno").font(.caption).foregroundStyle(.secondary) }
             }
         }
     }
-    private func search() async {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 2 else { hits = []; return }
+    private func search(_ request: LibrarySearchRequest?) async {
+        guard !Task.isCancelled, request == searchRequest else { return }
+        response = nil
+        guard let request else { return }
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-        busy = true; defer { busy = false }; error = nil
-        var results: [Hit] = []
-        let books = onlyFolder && library.currentFolderID != nil ? library.notebooksInFolderTree(library.currentFolderID!) : library.notebooks
+        var hits: [Hit] = []
+        var failure: String?
+        let books = request.folderID.map { library.notebooksInFolderTree($0) } ?? library.notebooks
         for book in books {
             do {
                 try Task.checkCancellation()
-                let chunks = try await library.workspace(book).indexedChunks()
-                for chunk in chunks where (kind == nil || chunk.kind == kind) && chunk.text.localizedStandardContains(query) {
-                    results.append(Hit(id: results.count, notebook: book, chunk: chunk))
-                    if results.count >= 200 { break }
+                let chunks = try await request.matches(in: library.workspace(book), limit: Self.resultLimit - hits.count)
+                for chunk in chunks {
+                    hits.append(Hit(id: hits.count, notebook: book, chunk: chunk))
                 }
-                if results.count >= 200 { break }
+                if hits.count == Self.resultLimit { break }
             } catch is CancellationError { return }
-            catch { self.error = "Alcuni quaderni non sono leggibili: \(book.title). Puoi verificarli in Recupero quaderni." }
+            catch { failure = "Alcuni quaderni non sono leggibili: \(book.title). Puoi verificarli in Recupero quaderni." }
         }
-        guard !Task.isCancelled else { return }; hits = results
+        guard !Task.isCancelled, request == searchRequest else { return }
+        response = SearchResponse(request: request, hits: hits, error: failure)
     }
 }

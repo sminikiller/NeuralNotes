@@ -2,19 +2,35 @@ import SwiftUI
 import PencilKit
 import NeuralNotesCore
 
+extension ImageElement {
+    // At 90° and 270° the stored frame already has the displayed dimensions.
+    // Only crossing into or out of this convention changes the stored axes.
+    fileprivate var storesRotatedDimensions: Bool {
+        abs((rotation ?? 0).truncatingRemainder(dividingBy: 180)) == 90
+    }
+
+    mutating func setSelectionRotation(_ angle: Double) {
+        let wasRotated = storesRotatedDimensions
+        rotation = angle
+        if wasRotated != storesRotatedDimensions { (width, height) = (height, width) }
+    }
+}
+
 @MainActor
 extension EditorViewModel {
     var selectionBounds: CGRect {
         guard let page else { return .null }
-        let ids = scopedSelectionIDs(in: page)
         var result = selectionIncludesInk ? selectedInkBounds : .null
+        guard !selectedIDs.isEmpty else { return result }
+        let ids = scopedSelectionIDs(in: page)
         for text in page.texts where ids.contains(text.id) {
-            result = result.union(RichText.bounds(text, pageHeight: page.height).applying(RichText.rotation(text, pageHeight: page.height)))
+            let box = RichText.bounds(text, pageHeight: page.height)
+            result = result.union((text.rotation ?? 0) == 0 ? box : box.applying(RichText.rotation(text, pageHeight: page.height)))
         }
         for image in page.images where ids.contains(image.id) {
             let box = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
-            let angle = (image.rotation ?? 0).truncatingRemainder(dividingBy: 360), sideways = abs(angle.truncatingRemainder(dividingBy: 180)) == 90
-            let size = sideways ? CGSize(width: box.height, height: box.width) : box.size
+            let angle = (image.rotation ?? 0).truncatingRemainder(dividingBy: 360)
+            let size = image.storesRotatedDimensions ? CGSize(width: box.height, height: box.width) : box.size
             let local = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
             let transform = CGAffineTransform(rotationAngle: CGFloat(angle) * .pi / 180).concatenating(.init(translationX: box.midX, y: box.midY))
             result = result.union(local.applying(transform))
@@ -25,9 +41,9 @@ extension EditorViewModel {
             result = result.union(CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
             if let label = DiagramLabels.shape(shape, page: page) { result = result.union(label.box.applying(label.transform)) }
         }
-        if page.connectors?.isEmpty == false {
+        if let edges = page.connectors, edges.contains(where: { ids.contains($0.id) }) {
             let objects = DiagramObjects.make(page)
-            for edge in page.connectors ?? [] where ids.contains(edge.id) {
+            for edge in edges where ids.contains(edge.id) {
                 result = result.union(ConnectorGeometry.bounds(edge, objects: objects).cgRect)
                 if let label = DiagramLabels.connector(edge, objects: objects, page: page) { result = result.union(label.box) }
             }
@@ -46,19 +62,22 @@ extension EditorViewModel {
         func center(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGPoint { CGPoint(x: x + w / 2, y: y + h / 2).applying(transform) }
         for i in page.images.indices where selectedIDs.contains(page.images[i].id) {
             let image = page.images[i], at = center(image.x, image.y, image.width, image.height)
+            page.images[i].setSelectionRotation((image.rotation ?? 0) + Double(degrees))
             page.images[i].width *= Double(scale); page.images[i].height *= Double(scale)
             page.images[i].x = at.x - page.images[i].width / 2; page.images[i].y = at.y - page.images[i].height / 2
-            page.images[i].rotation = (image.rotation ?? 0) + Double(degrees)
         }
         for i in page.texts.indices where selectedIDs.contains(page.texts[i].id) {
             let text = page.texts[i], box = RichText.bounds(text, pageHeight: page.height)
             let at = CGPoint(x: box.midX, y: box.midY).applying(transform)
+            page.texts[i].x = at.x - box.width * scale / 2; page.texts[i].y = at.y - box.height * scale / 2
+            page.texts[i].rotation = (text.rotation ?? 0) + Double(degrees)
+            guard scale != 1 else { continue }
             let attributed = NSMutableAttributedString(attributedString: RichText.attributed(text))
             attributed.enumerateAttribute(.font, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
                 if let font = value as? UIFont { attributed.addAttribute(.font, value: font.withSize(min(1000, max(1, font.pointSize * scale))), range: range) }
             }
-            page.texts[i].x = at.x - box.width * scale / 2; page.texts[i].y = at.y - box.height * scale / 2; page.texts[i].width *= Double(scale)
-            page.texts[i].fontSize = min(1000, max(1, text.fontSize * Double(scale))); page.texts[i].rotation = (text.rotation ?? 0) + Double(degrees)
+            page.texts[i].width *= Double(scale)
+            page.texts[i].fontSize = min(1000, max(1, text.fontSize * Double(scale)))
             page.texts[i].rtf = RichText.data(attributed)
         }
         if var shapes = page.shapes {

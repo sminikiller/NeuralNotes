@@ -1,5 +1,45 @@
 import Foundation
 
+/// The same normalized input identifies a library search, its snippets and the
+/// text to highlight when a result opens. The library resolves the folder tree.
+public struct LibrarySearchRequest: Equatable, Sendable {
+    public let text: String
+    public let kind: SearchContentKind?
+    public let folderID: UUID?
+
+    public init?(_ query: String, kind: SearchContentKind? = nil, folderID: UUID? = nil) {
+        self.init(query, kind: kind, folderID: folderID, minimum: 2)
+    }
+
+    // Within one notebook a single digit, variable or symbol is a useful query.
+    public init?(inDocument query: String, kind: SearchContentKind? = nil) {
+        self.init(query, kind: kind, folderID: nil, minimum: 1)
+    }
+
+    private init?(_ query: String, kind: SearchContentKind?, folderID: UUID?, minimum: Int) {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= minimum else { return nil }
+        self.text = text
+        self.kind = kind
+        self.folderID = folderID
+    }
+
+    /// Scan the immutable snapshot outside the UI and document writer actors.
+    public func matches(in workspace: DocumentWorkspace, limit: Int) async throws -> [IndexedChunk] {
+        try Task.checkCancellation()
+        guard limit > 0 else { return [] }
+        let chunks = try await workspace.indexedChunks()
+        var matches: [IndexedChunk] = []
+        for chunk in chunks {
+            try Task.checkCancellation()
+            guard kind == nil || kind == chunk.kind, chunk.text.localizedStandardContains(text) else { continue }
+            matches.append(chunk)
+            if matches.count == limit { break }
+        }
+        return matches
+    }
+}
+
 /// Rebuildable derived data; never a source of notebook contents or backup data.
 struct SearchSnapshot: Codable {
     static let currentFormat = 3

@@ -37,7 +37,7 @@ final class RectangularMarkerSession {
             if !lines.isEmpty { rectangles = lines.map { $0.intersection(CGRect(x: 0, y: 0, width: page.width, height: page.height)) }.filter { !$0.isNull && !$0.isEmpty } }
         }
         guard previous != rectangles else { return }
-        let path = CGMutablePath(); path.addRects(rectangles); preview.update(path: path)
+        preview.update(rectangles: rectangles)
     }
     func finish(cancelled: Bool) {
         defer { host?.synchronizePage(); preview.removeFromSuperview() }

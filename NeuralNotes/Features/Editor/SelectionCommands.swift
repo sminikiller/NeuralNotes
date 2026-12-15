@@ -21,8 +21,8 @@ extension EditorViewModel {
         guard selectedIDs.count == 1, let id = selectedObjectID else { return }
         mutatePage("Ruota immagine") { page in
             if let i = page.images.firstIndex(where: { $0.id == id }) {
-                page.images[i].rotation = ((page.images[i].rotation ?? 0) + 90).truncatingRemainder(dividingBy: 360)
-                let width = page.images[i].width; page.images[i].width = page.images[i].height; page.images[i].height = width
+                let angle = ((page.images[i].rotation ?? 0) + 90).truncatingRemainder(dividingBy: 360)
+                page.images[i].setSelectionRotation(angle)
                 if page.images[i].width > page.width - 32 {
                     let factor = max(24, page.width - 32) / page.images[i].width
                     page.images[i].width *= factor; page.images[i].height *= factor

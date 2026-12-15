@@ -145,6 +145,39 @@ final class SelectionTransferTests: XCTestCase {
             await model.performRedo(); XCTAssertEqual(model.pages.map(\.id), order + [destinationID])
         }
     }
+    @MainActor func testPageDragTracksNewBoundsAndHidesWhenTheSelectionEmpties() async throws {
+        try await fixture { model in
+            let host = CanvasHost(canvas: model.canvas); host.model = model
+            host.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
+            let drag = SelectionPageDragController(host: host, model: model)
+            let source = try XCTUnwrap(host.subviews.first { $0.accessibilityIdentifier == "selectionDragSource" })
+            @MainActor func checkFrame(_ bounds: CGRect) {
+                let expected = host.surface.convert(bounds, to: host)
+                XCTAssertFalse(source.isHidden)
+                XCTAssertEqual(source.frame.minX, expected.minX, accuracy: 0.01)
+                XCTAssertEqual(source.frame.minY, expected.minY, accuracy: 0.01)
+                XCTAssertEqual(source.frame.width, expected.width, accuracy: 0.01)
+                XCTAssertEqual(source.frame.height, expected.height, accuracy: 0.01)
+            }
+            let text = TextElement(text: "Selezione")
+            model.page?.texts = [text]; model.canvas.drawing = ink()
+            model.chooseTool(.objects); model.selectedIDs = [text.id]; model.selectionPageDragMode = true
+            host.synchronizePage(); host.layoutIfNeeded(); drag.update()
+            let textBox = RichText.bounds(text, pageHeight: try XCTUnwrap(model.page?.height))
+            checkFrame(textBox)
+
+            model.selectedIDs = []; model.selectionIncludesInk = true; model.selectedStrokeIndices = [0]
+            drag.update()
+            checkFrame(model.selectedInkBounds)
+            XCTAssertNotNil(model.makeSelectionPageDrag())
+
+            model.selectedStrokeIndices = []
+            drag.update()
+            XCTAssertTrue(source.isHidden)
+            XCTAssertNil(model.makeSelectionPageDrag())
+        }
+    }
+
     @MainActor func testPrivatePageDragMovesOrCopiesWithOneUndoAndRejectsReplay() async throws {
         for copy in [false, true] {
             try await fixture { model in

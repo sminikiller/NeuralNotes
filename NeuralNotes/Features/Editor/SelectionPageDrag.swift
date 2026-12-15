@@ -23,12 +23,18 @@ enum SelectionPageDragFailure: LocalizedError {
 
 @MainActor
 extension EditorViewModel {
+    fileprivate var selectionPageDragBounds: CGRect? {
+        let box = selectionBounds
+        guard !box.isNull, !box.isEmpty else { return nil }
+        return box
+    }
+
     func makeSelectionPageDrag() -> SelectionPageDragPayload? {
         finishInkGesture(); endTextEdit()
         guard selectionPageDragMode, hasLease, !loading, !navigating, !hasActiveStroke, !selectionDropPending,
               tool == .objects || tool == .lasso, let page,
               !selectedIDs.subtracting(page.lockedObjects ?? []).isEmpty || selectionIncludesInk,
-              !selectionBounds.isNull, !selectionBounds.isEmpty else { return nil }
+              selectionPageDragBounds != nil else { return nil }
         let payload = SelectionPageDragPayload(ticket: UUID(), documentID: workspace.documentID, pageID: page.id,
             owner: selectionDragOwner, generation: inkDisplayGeneration, expires: Date().timeIntervalSince1970 + 60)
         activeSelectionPageDrag = .init(payload: payload, objects: selectedIDs, includesInk: selectionIncludesInk, strokeIndices: selectedStrokeIndices)
@@ -93,10 +99,10 @@ final class SelectionPageDragController: NSObject {
     }
     func update() {
         guard let host, let model, model.selectionPageDragMode, !model.loading, !model.navigating,
-              !model.selectionDropPending, model.hasLease, !model.selectionBounds.isNull, !model.selectionBounds.isEmpty else {
+              !model.selectionDropPending, model.hasLease, let box = model.selectionPageDragBounds else {
             source.isHidden = true; return
         }
-        source.frame = host.surface.convert(model.selectionBounds, to: host)
+        source.frame = host.surface.convert(box, to: host)
         source.isHidden = false; host.bringSubviewToFront(source)
     }
     @objc private func trackSelection(_ gesture: UILongPressGestureRecognizer) {

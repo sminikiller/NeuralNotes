@@ -235,7 +235,8 @@ public struct FeatureGuide: Identifiable, Sendable {
             "Da Spazio e archiviazione scegli Comprimi registrazioni per convertire PCM conclusi in AAC, quando non sono in uso.",
             "La conversione verifica durata e tempi prima di rimuovere il PCM. Elimina le sessioni inutili dal menu dopo aver conservato gli export." ]),
         .init("search", .study, "Ricerca e OCR", "magnifyingglass", "Trova testo e rendi ricercabile la grafia.", [
-            "Usa Cerca nel quaderno oppure la ricerca del contenuto dalla libreria.",
+            "Apri Azioni → Documento → Cerca nel documento o premi ⌘F. Puoi cercare anche una sola cifra. In Contenuto scegli Testo, PDF, Grafia e OCR, Audio o Glossario. Il filtro compare durante la ricerca testuale.",
+            "Per cercare in più quaderni usa ⌘⇧F o la ricerca dalla libreria e scrivi almeno due caratteri. Puoi limitare i risultati alla cartella aperta e alle sottocartelle.",
             "Testo digitale e PDF leggibili possono essere indicizzati. Usa OCR per aggiungere al contenuto ricercabile la grafia o le immagini.",
             "Tocca un risultato per la pagina e il riferimento. Dopo una modifica attendi l’aggiornamento dell’indice o ripeti il riconoscimento dove necessario." ]),
         .init("lens", .study, "Lente AI: seleziona, chiedi, conserva", "sparkle.magnifyingglass", "Risposta nel popup senza creare note automaticamente.", [

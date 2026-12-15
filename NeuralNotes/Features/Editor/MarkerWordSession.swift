@@ -15,7 +15,6 @@ final class MarkerWordSession {
     private var traceBounds = CGRect.null
     private var ready: Bool
     private var trace: [CGPoint] = []
-    private var freehandPath = CGMutablePath()
     private let preview: LiveMarkerPreview
     private let color: UIColor
     private let width: Double, opacity: Double
@@ -25,7 +24,6 @@ final class MarkerWordSession {
         init(_ rect: CGRect) { x = rect.minX; y = rect.minY; width = rect.width; height = rect.height }
     }
     private let existingHighlights: Set<WordRect>
-    private var lastWordRects: [CGRect]?
     var selectsWords: Bool { wordMode }
     init?(host: CanvasHost, model: EditorViewModel) {
         guard model.hasLease, !model.loading, !model.navigating, model.canEditActiveLayer, let page = model.page, model.markerCustomInput else { return nil }
@@ -51,32 +49,23 @@ final class MarkerWordSession {
     }
     func move(_ samples: [CGPoint]) {
         guard host != nil, !samples.isEmpty else { return }
-        let first = trace.isEmpty
         trace.append(contentsOf: samples)
         let thin = trace.count > 2000
         if thin { trace = trace.enumerated().filter { $0.offset % 2 == 0 || $0.offset == trace.count - 1 }.map(\.element) }
-        if wordMode {
-            if thin { traceBounds = .null }
-            for point in (thin ? trace : samples) { traceBounds = traceBounds.union(CGRect(origin: point, size: .zero)) }
+        guard wordMode else {
+            preview.append(thin ? trace : samples, width: CGFloat(width), replacing: thin)
+            return
         }
+        if thin { traceBounds = .null }
+        for point in (thin ? trace : samples) { traceBounds = traceBounds.union(CGRect(origin: point, size: .zero)) }
         refreshWords()
-        let path = UIBezierPath()
-        if wordMode, let selected = picker?.selection(trace: trace, bounds: traceBounds) {
+        if let selected = picker?.selection(trace: trace, bounds: traceBounds) {
             // Use the exact committed word rectangles and skip already-colored words.
             let pageBox = CGRect(x: 0, y: 0, width: page.width, height: page.height)
             let rects = selected.indices.map { selected.words[$0].rect.insetBy(dx: -1.5, dy: -1.5).intersection(pageBox) }
                 .filter { !$0.isNull && !$0.isEmpty && !existingHighlights.contains(WordRect($0)) }
-            guard rects != lastWordRects else { return }
-            lastWordRects = rects
-            for rect in rects { path.append(UIBezierPath(rect: rect)) }
-            preview.update(path: path.cgPath)
-        } else if !wordMode {
-            if thin { freehandPath = CGMutablePath() }
-            for (i, p) in (thin ? trace : samples).enumerated() {
-                if (first || thin) && i == 0 { freehandPath.move(to: p) } else { freehandPath.addLine(to: p) }
-            }
-            preview.update(path: freehandPath.copy(strokingWithWidth: CGFloat(width), lineCap: .round, lineJoin: .round, miterLimit: 10))
-        } else { lastWordRects = nil; preview.update(path: path.cgPath) }
+            preview.update(rectangles: rects)
+        } else { preview.update(rectangles: []) }
     }
 
     func finish(cancelled: Bool) {

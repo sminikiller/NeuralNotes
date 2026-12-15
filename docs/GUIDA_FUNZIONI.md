@@ -1023,9 +1023,10 @@ Organizza e ripeti gli appunti senza servizi esterni.
 
 Trova testo e rendi ricercabile la grafia.
 
-1. Usa Cerca nel quaderno oppure la ricerca del contenuto dalla libreria.
-2. Testo digitale e PDF leggibili possono essere indicizzati. Usa OCR per aggiungere al contenuto ricercabile la grafia o le immagini.
-3. Tocca un risultato per la pagina e il riferimento. Dopo una modifica attendi l’aggiornamento dell’indice o ripeti il riconoscimento dove necessario.
+1. Apri Azioni → Documento → Cerca nel documento o premi ⌘F. Puoi cercare anche una sola cifra. In Contenuto scegli Testo, PDF, Grafia e OCR, Audio o Glossario. Il filtro compare durante la ricerca testuale.
+2. Per cercare in più quaderni usa ⌘⇧F o la ricerca dalla libreria e scrivi almeno due caratteri. Puoi limitare i risultati alla cartella aperta e alle sottocartelle.
+3. Testo digitale e PDF leggibili possono essere indicizzati. Usa OCR per aggiungere al contenuto ricercabile la grafia o le immagini.
+4. Tocca un risultato per la pagina e il riferimento. Dopo una modifica attendi l’aggiornamento dell’indice o ripeti il riconoscimento dove necessario.
 
 #### Esercizi
 

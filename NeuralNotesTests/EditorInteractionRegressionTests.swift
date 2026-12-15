@@ -62,6 +62,20 @@ final class EditorInteractionRegressionTests: XCTestCase {
                 overlay.layer.displayIfNeeded()
             }
             XCTAssertEqual(overlay.paintCount, paints)
+            overlay.beginPen(at: CGPoint(x: 130, y: 400), width: 3)
+            XCTAssertNil(overlay.layer.mask)
+            let dot = CGPoint(x: 130, y: 165)
+            overlay.beginPen(at: dot, width: 3)
+            let mask = try XCTUnwrap(overlay.layer.mask as? CAShapeLayer)
+            let center = host.surface.convert(dot, to: overlay)
+            XCTAssertFalse(try XCTUnwrap(mask.path).contains(center, using: .evenOdd))
+            overlay.revealPen([dot, dot])
+            XCTAssertTrue(overlay.layer.mask === mask)
+            overlay.revealPen([CGPoint(x: 148, y: 165)])
+            XCTAssertFalse(try XCTUnwrap(mask.path).contains(center, using: .evenOdd))
+            overlay.endPen(); XCTAssertNil(overlay.layer.mask)
+            XCTAssertEqual(overlay.paintCount, paints)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
             overlay.beginPen(at: CGPoint(x: 130, y: 140), width: 3)
             overlay.revealPen([CGPoint(x: 200, y: 185)])
             XCTAssertNotNil(overlay.layer.mask)
@@ -75,6 +89,54 @@ final class EditorInteractionRegressionTests: XCTestCase {
             XCTAssertEqual(model.canvas.drawing.strokes.count, 14)
             await model.performUndo(); XCTAssertEqual(model.canvas.drawing.strokes.count, 13)
             await model.performRedo(); XCTAssertEqual(model.canvas.drawing.strokes.count, 14)
+        }
+    }
+
+    @MainActor func testAppendingDistantPDFWordKeepsFreehandOverlayUntilIntersection() async throws {
+        try await fixture { model, host in
+            let package = model.workspace.package
+            let path = "attachments/words.pdf"
+            let url = try await model.workspace.url(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).writePDF(to: url) { output in
+                output.beginPage()
+                ("Energia" as NSString).draw(at: CGPoint(x: 100, y: 390), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+            host.surface.package = package
+            model.page?.pdfFile = path
+            model.page?.pdfIndex = 0
+            let page = try XCTUnwrap(model.page)
+            await PDFRasterCache.shared.preparePreview(page: page, package: package)
+            host.synchronizePage(); host.layoutIfNeeded()
+            model.chooseTool(.marker)
+            model.editWriting { $0.markerMode = .freehand; $0.markerSnapWords = false }
+            let session = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            session.move([CGPoint(x: 100, y: 165)])
+            session.move([CGPoint(x: 320, y: 165)])
+            session.finish(cancelled: false)
+            host.synchronizePage()
+            await PDFRasterCache.shared.waitUntilIdle()
+            let overlay = host.markerReadability
+            overlay.layer.displayIfNeeded()
+            let paints = overlay.paintCount, builds = overlay.compositionBuilds
+            XCTAssertGreaterThan(builds, 0)
+            var word = PDFMarkup(kind: .highlight, x: 110, y: 390, width: 80, height: 20, text: "Energia")
+            word.wordHighlight = true
+            model.page?.pdfMarkups = [word]
+            host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertEqual(overlay.paintCount, paints)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
+            var near = PDFMarkup(kind: .highlight, x: 110, y: 155, width: 80, height: 20, text: "Vicino")
+            near.wordHighlight = true
+            model.page?.pdfMarkups = [word, near]
+            host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, paints)
+            XCTAssertGreaterThan(overlay.compositionBuilds, builds)
+            let after = overlay.paintCount
+            model.page?.pdfMarkups = [word]
+            host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, after)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
         }
     }
 

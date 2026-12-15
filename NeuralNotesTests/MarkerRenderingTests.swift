@@ -13,6 +13,17 @@ final class MarkerRenderingTests: XCTestCase {
         }
         return PKStroke(ink: PKInk(type, color: color), path: PKStrokePath(controlPoints: samples, creationDate: Date()))
     }
+    @MainActor func testLiveWordDamageOnlyContainsWordsAddedOrRemovedInEitherDirection() {
+        let a = CGRect(x: 10, y: 30, width: 40, height: 15)
+        let b = CGRect(x: 55, y: 30, width: 65, height: 15)
+        let c = CGRect(x: 10, y: 50, width: 95, height: 15)
+        XCTAssertEqual(LiveMarkerPreview.damage(from: [a, b], to: [a, b, c]), c)
+        XCTAssertEqual(LiveMarkerPreview.damage(from: [a, b, c], to: [b, c]), a)
+        XCTAssertEqual(LiveMarkerPreview.damage(from: [a, b, c], to: [a, c]), b)
+        XCTAssertEqual(LiveMarkerPreview.damage(from: [a, b], to: []), a.union(b))
+        XCTAssertTrue(LiveMarkerPreview.damage(from: [b, c], to: [b, c]).isNull)
+    }
+
     @MainActor func testLassoTransformPreviewRetainsInkColorAndShowsWhiteStrokesOnWhitePaperInDarkMode() throws {
         let box = CGRect(x: 0, y: 0, width: 280, height: 90)
         let format = UIGraphicsImageRendererFormat()
@@ -173,6 +184,26 @@ final class MarkerRenderingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(pixelCount(try XCTUnwrap(free.cgImage), white: false), Int(Double(blackBefore) * 0.98))
         XCTAssertGreaterThanOrEqual(pixelCount(try XCTUnwrap(preview.cgImage), white: false), Int(Double(blackBefore) * 0.98))
         XCTAssertEqual(cache.builds, 1)
+
+        // Ordinary ink must be drawn exactly once, including translucent edges.
+        page.pdfMarkups = nil
+        let pen = PKDrawing(strokes: [ink(.pen, color: UIColor.blue.withAlphaComponent(0.5), y: 65, width: 16)])
+        let expected = renderer.image { output in
+            free.draw(in: bounds)
+            PaperInk.image(pen, from: bounds, scale: 1).draw(in: bounds)
+        }
+        let penToken = UUID()
+        for _ in 0..<3 {
+            let frame = renderer.image { item in
+                cache.drawLiveMarker(page: page, baseline: pen, token: penToken, footprint: path,
+                    color: color, package: root, bounds: bounds, scale: 1, in: item.cgContext)
+            }
+            let actual = try pixel(frame), reference = try pixel(expected)
+            for channel in 0..<3 {
+                XCTAssertEqual(Double(actual[channel]), Double(reference[channel]), accuracy: 2)
+            }
+        }
+        XCTAssertEqual(cache.builds, 2)
     }
     @MainActor private func pixelCount(_ image: CGImage, white: Bool, red: Bool = false) -> Int {
         let width = image.width, height = image.height

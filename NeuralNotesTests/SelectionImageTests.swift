@@ -68,6 +68,59 @@ final class SelectionImageTests: XCTestCase {
             XCTAssertGreaterThan(red, 100); XCTAssertGreaterThan(yellow, 100); XCTAssertEqual(blue, 0)
         }
     }
+    @MainActor func testQuarterTurnWithScalePreservesPhotoProportionsAndPivotThroughUndo() async throws {
+        try await fixture { model in
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 10)).image { output in
+                UIColor.red.setFill(); output.fill(CGRect(x: 0, y: 0, width: 20, height: 10))
+            }
+            let file = try await model.workspace.storeImage(try XCTUnwrap(picture.pngData()))
+            var photo = ImageElement(file: file, width: 200, height: 100)
+            photo.x = 100; photo.y = 200
+            model.page?.images = [photo]; model.selectedIDs = [photo.id]
+            model.transformSelection(scale: 1.5, degrees: 90, anchor: CGPoint(x: 200, y: 300))
+            let bounds = model.selectionBounds
+            XCTAssertEqual(bounds.midX, 275, accuracy: 0.01)
+            XCTAssertEqual(bounds.midY, 300, accuracy: 0.01)
+            XCTAssertEqual(bounds.width, 150, accuracy: 0.01)
+            XCTAssertEqual(bounds.height, 300, accuracy: 0.01)
+            let exported = try model.selectionImage()
+            XCTAssertEqual(exported.size.width, 154, accuracy: 0.5)
+            XCTAssertEqual(exported.size.height, 304, accuracy: 0.5)
+            let rotated = try XCTUnwrap(model.page?.images.first)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.images.first, photo)
+            await model.performRedo()
+            XCTAssertEqual(model.page?.images.first, rotated)
+
+            model.selectedIDs = [photo.id]
+            model.transformSelection(degrees: -15)
+            XCTAssertEqual(model.page?.images.first?.rotation, 75)
+            XCTAssertEqual(model.page?.images.first?.width, 300)
+            XCTAssertEqual(model.page?.images.first?.height, 150)
+            model.rotateSelectedImage()
+            XCTAssertEqual(model.page?.images.first?.rotation, 165)
+            XCTAssertEqual(model.page?.images.first?.width, 300)
+            XCTAssertEqual(model.page?.images.first?.height, 150)
+        }
+    }
+
+    @MainActor func testMixedRotationPreservesPlainAndFormattedTextWithoutRewritingRTF() async throws {
+        try await fixture { model in
+            let plain = TextElement(text: "Testo semplice")
+            var rich = TextElement(text: "Evidenza")
+            rich.y = 180
+            rich.rtf = try XCTUnwrap(RichText.data(NSAttributedString(string: rich.text,
+                attributes: [.font: UIFont.boldSystemFont(ofSize: 24), .foregroundColor: UIColor.red])))
+            model.page?.texts = [plain, rich]; model.selectedIDs = [plain.id, rich.id]
+            model.transformSelection(degrees: -90)
+            let texts = try XCTUnwrap(model.page?.texts)
+            XCTAssertEqual(texts[0].rotation, -90); XCTAssertEqual(texts[1].rotation, -90)
+            XCTAssertNil(texts[0].rtf); XCTAssertEqual(texts[1].rtf, rich.rtf)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.texts, [plain, rich])
+        }
+    }
+
     @MainActor func testRotatedImageBoundsMatchTheRendererAndLargeSelectionIsRefusedBeforeAllocation() async throws {
         try await fixture { model in
             var image = ImageElement(file: "images/not-needed.png", width: 200, height: 100)

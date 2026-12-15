@@ -644,6 +644,38 @@ final class EditorQuickActionsUITests: XCTestCase {
     }
 
     @MainActor
+    func testNotebookSearchFiltersAndReplacesOldResults() {
+        let app = XCUIApplication(); openEditor(app)
+        app.buttons["editorAddText"].tap()
+        let input = app.textViews["pageTextInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap(); input.typeText(" Energia cinetica")
+        app.buttons["pageTextDone"].tap()
+        app.buttons["tool-Penna"].tap()
+        app.buttons["Azioni"].firstMatch.tap()
+        let document = app.buttons["Documento"].firstMatch
+        XCTAssertTrue(document.waitForExistence(timeout: 8)); document.tap()
+        let search = app.buttons["Cerca nel documento"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8)); search.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8)); field.tap(); field.typeText("energia")
+        let result = app.buttons["documentSearchHit-0"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10))
+        XCTAssertTrue(result.label.localizedCaseInsensitiveContains("cinetica"))
+        let filter = app.buttons["documentSearchFilter"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 8)); filter.tap()
+        let pdf = app.buttons["PDF"].firstMatch
+        XCTAssertTrue(pdf.waitForExistence(timeout: 8)); pdf.tap()
+        let reset = app.buttons["documentSearchClearFilter"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 8)); XCTAssertFalse(result.exists)
+        reset.tap(); XCTAssertTrue(result.waitForExistence(timeout: 8))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "notebook-search-filter"; shot.lifetime = .keepAlways; add(shot)
+        field.tap(); field.typeText("zzzz")
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: result)], timeout: 8)
+    }
+
+    @MainActor
     func testQuickTextEditUndoRedoAndAccessibleTools() {
         let app = XCUIApplication(); openEditor(app)
         XCTAssertTrue(app.buttons["tool-Penna"].exists); XCTAssertTrue(app.buttons["tool-Oggetti"].exists)
