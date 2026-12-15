@@ -40,6 +40,68 @@ final class PDFStudyUITests: XCTestCase {
         redo.tap()
         let restored = XCTAttachment(screenshot: app.screenshot()); restored.name = "PDF-snippet-restored-after-undo"; restored.lifetime = .keepAlways; add(restored)
     }
+    @MainActor func testSidebarPDFSearchStartsAtFirstResultAndClearsSelection() {
+        let app = openEditor()
+        app.buttons["editorSidePDF"].tap()
+        let search = app.buttons["studyPDFSearch"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let query = app.textFields["studyPDFQuery"]
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        let results = app.descendants(matching: .any)["studyPDFResults"].firstMatch
+        let previous = app.buttons["studyPDFPrevious"], next = app.buttons["studyPDFNext"]
+        let insert = app.buttons["studyPDFInsertText"]
+        @MainActor func expectCounter(_ value: String) {
+            let displayed = NSPredicate(format: "exists == true AND value == %@", value)
+            wait(for: [XCTNSPredicateExpectation(predicate: displayed, object: results)], timeout: 10)
+        }
+
+        // The fixture has one occurrence on each of six pages. Counting matches
+        // alone must not select one or make the first tap skip page one.
+        query.tap()
+        query.typeText("energia")
+        expectCounter("6")
+        XCTAssertFalse(insert.exists)
+        for button in [previous, next] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+        }
+        next.tap()
+        expectCounter("1/6")
+        XCTAssertTrue(insert.waitForExistence(timeout: 5), "PDFKit must select the actual text")
+        next.tap()
+        expectCounter("2/6")
+        previous.tap()
+        expectCounter("1/6")
+        previous.tap()
+        expectCounter("6/6")
+
+        query.tap()
+        query.typeText("zzzz")
+        expectCounter("0")
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertFalse(previous.isEnabled)
+        let cleared = NSPredicate(format: "exists == false")
+        wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: insert)], timeout: 5)
+
+        // Start a fresh search with Return, independently of the arrow buttons.
+        search.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: query)], timeout: 5)
+        search.tap()
+        XCTAssertTrue(query.waitForExistence(timeout: 5))
+        query.tap()
+        query.typeText("conservata")
+        expectCounter("6")
+        query.typeText("\n")
+        expectCounter("1/6")
+        XCTAssertTrue(insert.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "sidebar-PDF-search-first-of-six"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor func testPageScrubberStillNavigatesOnReleaseWithCompactFooter() {
         let app = openEditor()
         let canvas = app.descendants(matching: .any)["pencilCanvas"].firstMatch

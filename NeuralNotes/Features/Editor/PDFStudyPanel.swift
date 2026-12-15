@@ -36,6 +36,10 @@ final class PDFStudyController: NSObject {
     @ObservationIgnored private(set) var markupPageVisits = 0
     @ObservationIgnored private var searchTerm = ""
     @ObservationIgnored private var pendingSearch: Task<Void, Never>?
+    @ObservationIgnored private var pendingHighlights: Task<Void, Never>?
+    @ObservationIgnored private var unpublished: [PDFSelection] = []
+    @ObservationIgnored private var selectFirstWhenReady = false
+    @ObservationIgnored private(set) var highlightUpdates = 0
     @ObservationIgnored private weak var searchedDocument: PDFDocument?
     @ObservationIgnored private weak var searchSelection: PDFSelection?
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -111,6 +115,8 @@ final class PDFStudyController: NSObject {
     }
     private func stopSearch() {
         pendingSearch?.cancel(); pendingSearch = nil
+        pendingHighlights?.cancel(); pendingHighlights = nil
+        unpublished.removeAll(); selectFirstWhenReady = false; highlightUpdates = 0
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidFindMatch, object: nil)
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidEndFind, object: nil)
         searchedDocument?.cancelFindString()
@@ -136,15 +142,31 @@ final class PDFStudyController: NSObject {
         pendingSearch = Task { [weak self, weak document] in
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             guard !Task.isCancelled, let self, let document, self.searchedDocument === document else { return }
-            self.pendingSearch = nil
-            NotificationCenter.default.addObserver(self, selector: #selector(PDFStudyController.found(_:)), name: .PDFDocumentDidFindMatch, object: document)
-            NotificationCenter.default.addObserver(self, selector: #selector(PDFStudyController.ended(_:)), name: .PDFDocumentDidEndFind, object: document)
-            document.beginFindString(self.searchTerm, withOptions: [.caseInsensitive, .diacriticInsensitive])
+            self.startSearch(in: document)
+        }
+    }
+    private func startSearch(in document: PDFDocument) {
+        pendingSearch = nil
+        NotificationCenter.default.addObserver(self, selector: #selector(found(_:)), name: .PDFDocumentDidFindMatch, object: document)
+        NotificationCenter.default.addObserver(self, selector: #selector(ended(_:)), name: .PDFDocumentDidEndFind, object: document)
+        document.beginFindString(searchTerm, withOptions: [.caseInsensitive, .diacriticInsensitive])
+    }
+    func submitSearch(_ query: String) {
+        search(query)
+        if !matches.isEmpty { showMatch(.next); return }
+        guard finding, let document = searchedDocument else { return }
+        selectFirstWhenReady = true
+        // Return commits the query immediately, even while typing is debounced.
+        if let pendingSearch {
+            pendingSearch.cancel()
+            startSearch(in: document)
         }
     }
     enum MatchDirection { case previous, next }
     func showMatch(_ direction: MatchDirection) {
-        guard let view, let document = view.document, document === searchedDocument, !matches.isEmpty else { return }
+        guard let view, let document = view.document, document === searchedDocument else { return }
+        publishHighlights()
+        guard !matches.isEmpty else { return }
         let count = matches.count
         let index: Int
         if let matchIndex {
@@ -159,16 +181,42 @@ final class PDFStudyController: NSObject {
         view.go(to: selection)
     }
     @objc private func found(_ notification: Notification) {
-        guard let document = notification.object as? PDFDocument, document === searchedDocument,
+        guard finding, let document = notification.object as? PDFDocument, document === searchedDocument,
               let selection = notification.userInfo?["PDFDocumentFoundSelection"] as? PDFSelection else { return }
-        guard matches.count < 200 else {
-            if !moreMatches { moreMatches = true; document.cancelFindString(); finding = false }
+        guard matches.count + unpublished.count < 200 else {
+            publishHighlights()
+            moreMatches = true; finding = false
+            document.cancelFindString()
             return
         }
-        selection.color = .systemOrange.withAlphaComponent(0.45); matches.append(selection)
+        selection.color = .systemOrange.withAlphaComponent(0.45)
+        unpublished.append(selection)
+        if matches.isEmpty {
+            publishHighlights()
+            if selectFirstWhenReady { selectFirstWhenReady = false; showMatch(.next) }
+        } else if pendingHighlights == nil {
+            // PDFView rebuilds all highlights on each assignment. Keep the first
+            // result immediate, then publish bursts together while scanning.
+            pendingHighlights = Task { [weak self, weak document] in
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                guard !Task.isCancelled, let self, let document, self.searchedDocument === document else { return }
+                self.publishHighlights()
+            }
+        }
+    }
+    private func publishHighlights() {
+        pendingHighlights?.cancel(); pendingHighlights = nil
+        guard !unpublished.isEmpty else { return }
+        matches.append(contentsOf: unpublished)
+        unpublished.removeAll(keepingCapacity: true)
+        highlightUpdates += 1
         view?.highlightedSelections = matches
     }
-    @objc private func ended(_ notification: Notification) { if (notification.object as? PDFDocument) === searchedDocument { finding = false } }
+    @objc private func ended(_ notification: Notification) {
+        guard let document = notification.object as? PDFDocument, document === searchedDocument else { return }
+        publishHighlights()
+        selectFirstWhenReady = false; finding = false
+    }
     func load(file: String, package: URL, index: Int, external: URL? = nil) {
         guard let view else { return }
         if self.file == file, let document = view.document {
@@ -414,7 +462,7 @@ struct PDFStudyPanel: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if searching { searchControls.padding(.vertical, 6) }
+            if searching { searchControls }
             if clipping || conceptMode {
                 HStack {
                     Text(clipping ? "Trascina un rettangolo sul PDF: verrà inserito come immagine nel foglio." : "Cerchia o sottolinea con Pencil per scegliere un termine.")
@@ -462,7 +510,8 @@ struct PDFStudyPanel: View {
             }.accessibilityIdentifier("studyPDFSource")
             if !showingSlides || slidePDF != nil {
             Button { searching.toggle(); if !searching { query = "" } } label: { Image(systemName: "magnifyingglass").frame(width: 38, height: 44) }
-                .accessibilityLabel(showingSlides ? "Cerca nelle slide" : "Cerca nel PDF")
+                .accessibilityLabel(searching ? "Chiudi ricerca" : (showingSlides ? "Cerca nelle slide" : "Cerca nel PDF"))
+                .accessibilityIdentifier("studyPDFSearch")
             Button { clipping.toggle(); conceptMode = false } label: { Image(systemName: "crop").frame(width: 38, height: 44).background(clipping ? Brand.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8)) }
                 .accessibilityLabel("Ritaglia PDF negli appunti").accessibilityIdentifier("studyPDFClip")
                 .disabled(selectedFile.isEmpty || inserting || !model.canEditActiveLayer)
@@ -517,19 +566,26 @@ struct PDFStudyPanel: View {
     private var searchControls: some View {
         let count = controller.matches.count
         let total = String(count) + (controller.moreMatches ? "+" : "")
-        let spoken = controller.moreMatches ? "Mostrati i primi \(count) risultati" : (count == 1 ? "Un risultato" : "\(count) risultati")
-        return HStack {
-            TextField(showingSlides ? "Cerca nelle slide" : "Cerca nel PDF", text: $query).textFieldStyle(.roundedBorder)
-            if controller.finding { ProgressView().controlSize(.small) }
-            Group {
-                if let index = controller.matchIndex {
-                    Text("\(index + 1)/\(total)").accessibilityLabel("Risultato \(index + 1). \(spoken)")
-                } else {
-                    Text(total).accessibilityLabel(spoken)
-                }
-            }.font(.caption.monospacedDigit()).fixedSize()
-            Button("Precedente", systemImage: "chevron.up") { controller.showMatch(.previous) }.labelStyle(.iconOnly).disabled(count == 0)
-            Button("Successivo", systemImage: "chevron.down") { controller.showMatch(.next) }.labelStyle(.iconOnly).disabled(count == 0)
+        let position = controller.matchIndex.map { "\($0 + 1)/\(total)" } ?? total
+        let label = controller.moreMatches ? "Risultati, mostrati i primi 200" : "Risultati"
+        return HStack(spacing: 2) {
+            TextField(showingSlides ? "Cerca nelle slide" : "Cerca nel PDF", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("studyPDFQuery")
+                .submitLabel(.search).onSubmit { controller.submitSearch(query) }
+            if controller.finding { ProgressView().controlSize(.small).accessibilityLabel("Ricerca in corso") }
+            Text(position)
+                .font(.caption.monospacedDigit()).fixedSize()
+                .accessibilityLabel(label).accessibilityValue(position)
+                .accessibilityIdentifier("studyPDFResults")
+                .padding(.leading, 4)
+            Button { controller.showMatch(.previous) } label: {
+                Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Risultato precedente").accessibilityIdentifier("studyPDFPrevious").disabled(count == 0)
+            Button { controller.showMatch(.next) } label: {
+                Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Risultato successivo").accessibilityIdentifier("studyPDFNext").disabled(count == 0)
         }.padding(.horizontal, 8)
     }
     @ViewBuilder private var documentView: some View {

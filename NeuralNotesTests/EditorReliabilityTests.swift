@@ -496,11 +496,11 @@ final class EditorReliabilityTests: XCTestCase {
             let view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600)), controller = PDFStudyController()
             controller.attach(view); controller.load(file: "attachments/search.pdf", package: model.workspace.package, index: 0)
             defer { controller.detach() }
-            @MainActor func waitForMatches() async throws {
+            @MainActor func waitForMatches(selected: Int? = nil) async throws {
                 for _ in 0..<250 { if !controller.finding { break }; try await Task.sleep(for: .milliseconds(20)) }
                 XCTAssertFalse(controller.finding); XCTAssertEqual(controller.matches.count, 2)
                 XCTAssertEqual(view.highlightedSelections?.count, 2)
-                XCTAssertNil(controller.matchIndex)
+                XCTAssertEqual(controller.matchIndex, selected)
             }
             @MainActor func check(_ direction: PDFStudyController.MatchDirection, page: Int) throws {
                 controller.showMatch(direction)
@@ -529,6 +529,16 @@ final class EditorReliabilityTests: XCTestCase {
             XCTAssertEqual(view.currentSelection?.string, "calore")
             try check(.previous, page: 1)
 
+            // Return can arrive before the debounce fires. The first result is
+            // selected exactly once, and another Return goes to the next page.
+            controller.search("entro")
+            controller.submitSearch("entropia")
+            try await waitForMatches(selected: 0)
+            XCTAssertEqual(view.currentSelection?.string, "Entropia")
+            controller.submitSearch("entropia")
+            XCTAssertEqual(controller.matchIndex, 1)
+            XCTAssertTrue(view.currentSelection?.pages.first === view.document?.page(at: 1))
+            controller.search("calore")
             controller.detach()
             controller.attach(view)
             controller.load(file: "attachments/search.pdf", package: model.workspace.package, index: 0)
@@ -570,7 +580,15 @@ final class EditorReliabilityTests: XCTestCase {
             while controller.finding, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertFalse(controller.finding)
             XCTAssertEqual(controller.matches.count, 200)
+            XCTAssertEqual(view.highlightedSelections?.count, 200)
             XCTAssertEqual(controller.moreMatches, term == "abc")
+            XCTAssertTrue(controller.matches.allSatisfy { $0.string == term })
+            XCTAssertGreaterThanOrEqual(controller.highlightUpdates, 2)
+            XCTAssertLessThan(controller.highlightUpdates, 20, "Il PDF non deve ridisegnare centinaia di volte la stessa pagina.")
+            print("PDF study search: \(controller.matches.count) matches, \(controller.highlightUpdates) highlight updates")
+            controller.showMatch(.previous)
+            XCTAssertEqual(controller.matchIndex, 199)
+            XCTAssertEqual(view.currentSelection?.string, term)
         }
     }
 
