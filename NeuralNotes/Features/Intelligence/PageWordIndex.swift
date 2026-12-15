@@ -122,6 +122,7 @@ final class PageWordIndex {
                 digitalRunning.remove(cacheKey)
                 if refreshRequested.remove(cacheKey) != nil, let current = model.page,
                    key(current) == cacheKey, model.hasLease { prepare(current, model: model) }
+                if model.page?.id == page.id { model.refreshMarkerRecovery(self) }
             }
             guard let url = try? await model.workspace.url(file),
                   let words = try? await PDFTextReader.shared.words(url: url, index: index, pageWidth: page.width, pageHeight: page.height),
@@ -158,6 +159,7 @@ final class PageWordIndex {
                 if refresh, let current = model.page, current.id == page.id, model.hasLease {
                     prepare(current, model: model)
                 }
+                if model.page?.id == page.id { model.refreshMarkerRecovery(self) }
             }
             do {
                 var words: [PageWord] = digitalWords[cacheKey] ?? []

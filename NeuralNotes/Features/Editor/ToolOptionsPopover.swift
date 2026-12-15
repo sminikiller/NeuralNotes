@@ -34,9 +34,11 @@ struct ToolOptionsPopover: View {
                 }.pickerStyle(.menu)
             }
             if tool == .marker { MarkerOptions(model: model) }
-            ToolPalettePanel(model: model)
-            ShapeRecognitionModePicker(model: model).pickerStyle(.menu)
-            Button("Forme da riconoscere e risultato", systemImage: "square.on.circle") { recognitionDetails = true }
+            ToolPalettePanel(model: model, showsTitle: false)
+            if tool == .pen || model.writingOptions.effectiveMarkerMode == .freehand {
+                ShapeRecognitionModePicker(model: model).pickerStyle(.menu)
+                Button("Forme da riconoscere e risultato", systemImage: "square.on.circle") { recognitionDetails = true }
+            }
             if tool == .pen {
                 Button("Salva questa penna", systemImage: "star") {
                     let preset = PenPreset(kind: model.writingOptions.pen, color: InkColor(model.ink), width: model.thickness)

@@ -30,6 +30,24 @@ final class RectangularMarkerTests: XCTestCase {
         options.markerMode = .rectangle
         XCTAssertEqual(try JSONDecoder().decode(WritingOptions.self, from: JSONEncoder().encode(options)).effectiveMarkerMode, .rectangle)
     }
+    func testDensePageIndexTracksBothEndsOfAnExpandingAndShrinkingRectangle() {
+        var words: [PageWord] = []
+        for row in (0..<150).reversed() {
+            for x in [220, 36, 10] {
+                words.append(PageWord(text: "x", rect: CGRect(x: x, y: 20 * row, width: 20, height: 12)))
+            }
+        }
+        let index = RectangularMarker.LineIndex(words: words)
+        for row in [0, 3, 145, 78, 40, 0] {
+            let y = CGFloat(row * 20)
+            let one = CGRect(x: 0, y: y, width: 60, height: 16)
+            XCTAssertEqual(index.snapped(one), [CGRect(x: 8.5, y: y - 1.5, width: 49, height: 15)])
+            XCTAssertEqual(index.snapped(CGRect(x: 0, y: y, width: 260, height: 40)).count, 4)
+        }
+        XCTAssertEqual(index.snapped(.null), [])
+        XCTAssertEqual(index.snapped(CGRect(x: 0, y: 4000, width: 600, height: 70)), [])
+    }
+
     func testTextSnappingKeepsLinesAndColumnsSeparate() {
         let words = [PageWord(text: "One", rect: CGRect(x: 10, y: 10, width: 20, height: 12)),
             PageWord(text: "two", rect: CGRect(x: 35, y: 10, width: 25, height: 12)),

@@ -11,7 +11,7 @@ final class RectangularMarkerSession {
     private let snap: Bool
     private let opacity: Double
     private var rectangles: [CGRect] = []
-    private var snapWords: [PageWord]?
+    private var snapLines: RectangularMarker.LineIndex?
     init?(host: CanvasHost, model: EditorViewModel, at point: CGPoint) {
         guard model.hasLease, !model.loading, !model.navigating, model.canEditActiveLayer, let page = model.page else { return nil }
         self.host = host; self.model = model; self.page = page
@@ -27,11 +27,13 @@ final class RectangularMarkerSession {
             .intersection(CGRect(x: 0, y: 0, width: page.width, height: page.height))
         let previous = rectangles
         rectangles = box.isNull || box.width < 1 || box.height < 1 ? [] : [box]
-        if snap, snapWords == nil, PageWordIndex.shared.isReady(page) {
-            snapWords = PageWordIndex.shared.groups(for: page).first ?? []
+        if snap, snapLines == nil, PageWordIndex.shared.isReady(page) {
+            let index = PageWordIndex.shared
+            let words = index.markerWords(page)
+            snapLines = RectangularMarker.LineIndex(words: words.isEmpty ? (index.groups(for: page).first ?? []) : words)
         }
-        if let words = snapWords, !words.isEmpty {
-            let lines = RectangularMarker.snapped(box, words: words)
+        if let snapLines, !rectangles.isEmpty {
+            let lines = snapLines.snapped(box)
             if !lines.isEmpty { rectangles = lines.map { $0.intersection(CGRect(x: 0, y: 0, width: page.width, height: page.height)) }.filter { !$0.isNull && !$0.isEmpty } }
         }
         guard previous != rectangles else { return }

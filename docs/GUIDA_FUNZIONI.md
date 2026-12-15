@@ -139,7 +139,7 @@ Set nominati senza cambiare i recenti personali.
 
 Aree trasparenti modificabili e testo leggibile.
 
-1. Tieni premuto Evidenziatore e scegli Rettangolo. Trascina tra due angoli: l’area usa lo stesso colore trasparente degli altri evidenziatori.
+1. Tieni premuto Evidenziatore. Regola Intensità dal 10% al 100% e guarda il campione su bianco. Il valore iniziale è 60% e la modifica vale per i nuovi segni in tutte e tre le modalità. Scegli Rettangolo e trascina tra due angoli.
 2. Su un PDF attiva Aggancia alle righe del PDF se vuoi aree distinte attorno alle righe selezionate.
 3. Con il lazo seleziona il rettangolo per spostarlo o ridimensionarlo. Stile cambia colore e opacità. Gomma Solo evidenziatore o Elimina per tipo lo trattano come evidenziatore, senza contarlo due volte.
 
@@ -251,7 +251,7 @@ Inchiostro, spessore e palette per strumento.
 Colori dedicati e cancellazione selettiva.
 
 1. Scegli l’evidenziatore e il colore: i suoi recenti sono indipendenti dalla penna.
-2. Tieni premuto lo strumento per regolare lo spessore; passa sopra gli appunti per evidenziarli.
+2. Tieni premuto lo strumento. Intensità regola il colore dei nuovi segni dal 10% al 100%. Prova il 60% sul bianco e confrontalo con il 100%. Per regolare lo spessore scegli Tratto libero.
 3. Per togliere solo il colore usa la gomma con Solo evidenziatore: l’inchiostro della penna viene conservato.
 
 #### Esercizi
@@ -456,8 +456,8 @@ Blocchi collegati, con testo modificabile.
 
 Larghezza reale e parole agganciate, senza coprire il testo.
 
-1. Tieni premuto Evidenziatore: Larghezza reale scende fino a 1 punto. Questo valore è lo spessore effettivo sulla pagina, indipendente dallo zoom.
-2. Scegli Parole: sottolinea come con la Lente per evidenziare singole parole di PDF, testi inseriti, etichette e scansioni. Attendi la lettura iniziale di grafia e scansioni; se non è pronta ripassa dopo il messaggio. Una passata vuota non aggiunge segni. Per disegnare liberamente scegli Tratto libero, con larghezza minima di 1 pt.
+1. Tieni premuto Evidenziatore e scegli Tratto libero. Larghezza reale scende fino a 1 punto. Questo valore è lo spessore effettivo sulla pagina, indipendente dallo zoom.
+2. Scegli Parole e sottolinea come con la Lente nei PDF, nei testi inseriti, nelle etichette o nelle scansioni. Se la lettura è ancora in corso, attendi il suggerimento in basso e tocca Evidenzia per confermare. Un nuovo gesto lo chiude. Se non trova parole, tocca Tratto libero per disegnare a partire da 1 pt.
 3. Il colore viene composto con il foglio e il PDF senza schiarire le lettere nere; l’inchiostro della penna resta sopra. Lo stesso criterio si usa nelle anteprime e nell’esportazione. Un solo annulla rimuove l’intera evidenziazione.
 
 #### Esercizi

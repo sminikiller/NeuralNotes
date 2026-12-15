@@ -452,6 +452,9 @@ struct EditorView: View {
             .overlay(alignment: .bottomLeading) { if model.studyReview { StudyReviewControls(model: model).padding(10) } }
             .overlay(alignment: .bottom) {
                 if let session = model.handwriting { HandwritingPanel(session: session, cancel: model.cancelHandwriting) }
+                else if let request = model.markerRecovery, model.wordHighlightEnabled {
+                    MarkerRecoveryBar(model: model, request: request)
+                }
                 else if model.currentWorkspace.showStatus { EditorActivityFeedback(message: model.status) }
             }
             .overlay(alignment: .top) { topControls }

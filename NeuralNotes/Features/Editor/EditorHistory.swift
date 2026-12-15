@@ -83,6 +83,7 @@ extension EditorViewModel {
     func performRedo() async { await applyHistory(undo: false) }
 
     private func applyHistory(undo: Bool) async {
+        markerRecovery = nil
         // A preview is not a document edit: Undo dismisses it first and must
         // not also erase the last real stroke or move the history cursor.
         if handwriting != nil { cancelHandwriting(); return }

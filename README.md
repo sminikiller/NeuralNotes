@@ -4,9 +4,11 @@ NeuralNotes è un quaderno digitale per iPadOS 17 o successivo. Permette di scri
 
 ## Beta TestFlight
 
-La build firmata **1.0.0 (249)** è disponibile dal **3 dicembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. L’app distribuita usa il numero di build TestFlight. Il progetto e lo ZIP Swift Playgrounds usano la versione **0.33.2**. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/47162058867) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816).
+La build firmata **1.0.0 (255)** è disponibile dal **15 dicembre 2026** per il gruppo interno `io`. Su iPad apri **TestFlight → NeuralNotes → Aggiorna**. L’app distribuita usa il numero di build TestFlight. Il progetto e lo ZIP Swift Playgrounds usano la versione **0.33.2**. [Invio](https://github.com/sminikiller/NeuralNotes/actions/runs/49493344146) · [Disponibilità confermata da Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250).
 
-La 249 unifica il cursore verticale di PowerPoint. Il cursore segue lo scorrimento delle slide e, quando viene trascinato, mostra la posizione e muove il documento in tempo reale. Sono passati **300 test nativi**, il test UI del pannello PDF, Core, Release e la compilazione dello ZIP Swift Playgrounds. Sorgenti della build `d1d8dc24b5690c6586e0bc74b4e001c6a8faced3`. [Verifiche](https://github.com/sminikiller/NeuralNotes/actions/runs/47153537775) · [Collaudo sull’iPad](docs/DELIVERY_TESTFLIGHT_GUIDA.md).
+La 255 riusa i dettagli del PDF mentre scrivi, limita il ridisegno alle parole evidenziate e alleggerisce le anteprime delle selezioni miste. Tieni premuto **Evidenziatore** per regolare l’intensità dal 10% al 100%. I segni già salvati mantengono il proprio colore. Il commit distribuito è `1f6305041fe48816c0bd308e7dfb6f0fabc8e06f`. [867 test e Release](https://github.com/sminikiller/NeuralNotes/actions/runs/49421401021) · [Collaudo sull’iPad](docs/COLLAUDO_FLUIDITA_EDITOR.md).
+
+Nel codice successivo alla 255 puoi recuperare una sottolineatura fatta durante la lettura di una scansione. Se compare il suggerimento in basso, tocca **Evidenzia** per applicarlo oppure chiudilo. Questa funzione richiede una beta successiva.
 
 ## Funzioni disponibili
 
@@ -25,7 +27,7 @@ La 249 unifica il cursore verticale di PowerPoint. Il cursore segue lo scorrimen
 
 ## Guida completa
 
-Apri **Libreria → Guida completa** o, nel quaderno, **⋯ → Guida completa**. Gli **84 tutorial e 122 esercizi** coprono strumenti, gesti Apple Pencil, scorciatoie da tastiera, ritagli PDF, studio, audio, IA e protezione dei quaderni.
+Apri **Libreria → Guida completa** o, nel quaderno, **⋯ → Guida completa**. Gli **84 tutorial e 123 esercizi** coprono strumenti, gesti Apple Pencil, scorciatoie da tastiera, ritagli PDF, studio, audio, IA e protezione dei quaderni.
 
 Cerca una funzione, segui i passaggi e prova l’esercizio su un quaderno di test. **Riprendi il tutorial** riapre l’ultima lezione. Spunta **Esito verificato** dopo aver confrontato il risultato e segna la lezione come completata. Le spunte sono salvate sul dispositivo. [Leggi il manuale](docs/GUIDA_FUNZIONI.md) · [Note di rilascio e prove suggerite](docs/DELIVERY_TESTFLIGHT_GUIDA.md).
 
@@ -35,6 +37,7 @@ Cerca una funzione, segui i passaggi e prova l’esercizio su un quaderno di tes
 
 | Build | Progressi della consegna | Evidenza Apple |
 | --- | --- | --- |
+| 255 | Scrittura su PDF e immagini, intensità dell’evidenziatore, anteprime del lazo e miniature. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250) |
 | 249 | Un cursore verticale per PowerPoint, movimento continuo e numero slide durante il trascinamento. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) |
 | 246 | Conversione locale delle slide con DeckCraft, controllo degli elementi animati, separazione dell’inchiostro tra pagine e preparazione aggiornata dei PDF delle presentazioni. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/47103799140) |
 | 243 | Navigazione slide, ritaglio foto dopo il raddrizzamento, mirino sulle maniglie e comandi rapidi per immagine selezionata. | [Disponibilità](https://github.com/sminikiller/NeuralNotes/actions/runs/46757676141) |
@@ -156,7 +159,7 @@ Editor SwiftUI/UIKit e PencilKit, libreria SwiftData, PDFKit/Core Graphics, AVFo
 
 ## Aprire sul solo iPad
 
-Per usare NeuralNotes come app, installa la 249 da TestFlight. Per aprire il progetto in Swift Playgrounds, genera lo ZIP con `python tools/package_ipad.py` oppure scarica l’[archivio della verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47153537775). Decomprimi **NeuralNotes-iPad-0.33.2.zip** in una cartella separata e apri **NeuralNotes.swiftpm**.
+Per usare NeuralNotes come app, installa la 255 da TestFlight. Per aprire il progetto in Swift Playgrounds, genera lo ZIP con `python tools/package_ipad.py` oppure scarica l’[archivio della verifica Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49421401021). Decomprimi **NeuralNotes-iPad-0.33.2.zip** in una cartella separata e apri **NeuralNotes.swiftpm**.
 
 Il nuovo Playground può avere un container diverso: non elimina né aggiorna automaticamente i quaderni del precedente. Esporta dalla vecchia versione e importa dalla sidebar un `.nnbackup` o una cartella `.nnbook`. Per cercare i pacchetti in una cartella usa Recupero quaderni → Importa quaderni da una cartella. Non selezionare il progetto `.swiftpm` nell’importatore di quaderni. Conserva l’originale finché la copia non è riaperta e controllata. Questo pacchetto non è un IPA firmato.
 

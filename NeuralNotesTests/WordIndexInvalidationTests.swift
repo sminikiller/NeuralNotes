@@ -17,6 +17,55 @@ private actor DeferredWordReader {
 }
 
 final class WordIndexInvalidationTests: XCTestCase {
+    @MainActor func testLateWordsOfferOneExplicitHighlightAndNeverEditAnotherPage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let model = EditorViewModel(workspace: DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID))
+        await model.open()
+        let gate = DeferredWordReader()
+        defer { Task { await gate.release() } }
+        do {
+            model.chooseTool(.marker)
+            let page = try XCTUnwrap(model.page)
+            let index = PageWordIndex { await gate.read($0) }
+            let trace = [CGPoint(x: page.width * 0.15, y: page.height * 0.15)]
+            index.prepare(page, model: model)
+            model.offerMarkerRecovery(trace, index: index)
+            let request = try XCTUnwrap(model.markerRecovery)
+            XCTAssertEqual(request.state, .reading)
+            model.acceptMarkerRecovery(request.id)
+            XCTAssertEqual(model.markerRecovery?.id, request.id)
+            await gate.release()
+            let deadline = Date().addingTimeInterval(10)
+            while index.isPreparing(page), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(model.markerRecovery?.state, .ready("VECCHIO"))
+            XCTAssertTrue(model.page?.pdfMarkups?.isEmpty ?? true)
+            model.acceptMarkerRecovery(request.id)
+            model.acceptMarkerRecovery(request.id)
+            XCTAssertEqual(model.page?.pdfMarkups?.map(\.text), ["VECCHIO"])
+            XCTAssertNil(model.markerRecovery)
+            await model.performUndo()
+            XCTAssertTrue(model.page?.pdfMarkups?.isEmpty ?? true)
+            model.offerMarkerRecovery(trace, index: index)
+            let stale = try XCTUnwrap(model.markerRecovery)
+            model.chooseTool(.pen)
+            XCTAssertNil(model.markerRecovery)
+            model.chooseTool(.marker)
+            model.offerMarkerRecovery(trace, index: index)
+            let last = try XCTUnwrap(model.markerRecovery)
+            model.acceptMarkerRecovery(stale.id)
+            XCTAssertEqual(model.markerRecovery?.id, last.id)
+            await model.addPage()
+            model.acceptMarkerRecovery(last.id)
+            XCTAssertNotEqual(model.page?.id, page.id)
+            XCTAssertNil(model.markerRecovery)
+            XCTAssertTrue(model.page?.pdfMarkups?.isEmpty ?? true)
+            _ = await model.close()
+        } catch { _ = await model.close(); throw error }
+    }
+
     @MainActor func testAnExplicitNewEpochRequestWaitsForTheOldReadThenPublishesOnlyFreshWords() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

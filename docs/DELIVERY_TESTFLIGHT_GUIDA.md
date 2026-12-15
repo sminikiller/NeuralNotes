@@ -1,10 +1,10 @@
 # NeuralNotes su TestFlight — Guida completa
 
-La build interna **1.0.0 (249)** è disponibile dal **3 dicembre 2026**. App Store Connect conferma `VALID` e `IN_BETA_TESTING` per il gruppo `io`. La guida è stata pubblicata con la 212 ed è inclusa anche nella 249. [Invio 249](https://github.com/sminikiller/NeuralNotes/actions/runs/47162058867) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816).
+La build interna **1.0.0 (255)** è disponibile dal **15 dicembre 2026**. App Store Connect conferma `VALID` e `IN_BETA_TESTING` per il gruppo `io`. [Invio 255](https://github.com/sminikiller/NeuralNotes/actions/runs/49493344146) · [Conferma Apple](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250).
 
 ## Cosa c’è in questa build
 
-La **Guida completa** contiene 84 tutorial e 122 esercizi. Si può cercare per funzione, opzione, gesto o scorciatoia. Ogni prova indica le azioni da eseguire e il risultato atteso. L’utente conferma l’esito e l’app conserva il progresso sul dispositivo. [Manuale](GUIDA_FUNZIONI.md).
+La **Guida completa** contiene 84 tutorial e 123 esercizi. Si può cercare per funzione, opzione, gesto o scorciatoia. Ogni prova indica le azioni da eseguire e il risultato atteso. L’utente conferma l’esito e l’app conserva il progresso sul dispositivo. [Manuale](GUIDA_FUNZIONI.md).
 
 ## Da provare sull’iPad
 
@@ -14,6 +14,12 @@ La **Guida completa** contiene 84 tutorial e 122 esercizi. Si può cercare per f
 4. Prova **Apri le opzioni di qualsiasi strumento** tenendo premuta la gomma. Con un PDF di esempio prova anche **Ritaglia un pezzo di PDF negli appunti**, sia come immagine sia come testo selezionabile.
 5. Apri una presentazione affiancata. Scorri alcune slide con il dito, poi trascina il singolo cursore celeste e osserva il numero. Chiudi il lettore e riaprilo alla slide lasciata.
 6. Su un quaderno di prova, verifica l’aggiornamento dell’app, la scrittura con Apple Pencil, una registrazione lunga in standby e la sincronizzazione iCloud con un secondo iPad. [Procedura di prova iCloud](../release/CLOUDKIT_SCHEMA.md).
+
+## Verifiche della 255
+
+Il commit `1f6305041fe48816c0bd308e7dfb6f0fabc8e06f` ha superato 556 test Core, 305 nativi e 6 UI. Il pacchetto Swift Playgrounds ha superato 60 controlli di avvio sul simulatore. L’archivio firmato usa il profilo iCloud di produzione. [Verifica della 255](https://github.com/sminikiller/NeuralNotes/actions/runs/49421401021) · [Controllo iCloud](https://github.com/sminikiller/NeuralNotes/actions/runs/49495075299).
+
+Su iPad prova a scrivere subito dopo aver aperto un PDF denso, quindi evidenzia più righe e annulla. Confronta il risultato con una pagina vuota sullo stesso dispositivo. [Sequenza completa](COLLAUDO_FLUIDITA_EDITOR.md).
 
 ## Verifiche della 249
 

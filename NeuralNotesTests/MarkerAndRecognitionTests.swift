@@ -228,6 +228,12 @@ final class MarkerAndRecognitionTests: XCTestCase {
             let duplicate = try XCTUnwrap(MarkerWordSession(host: host, model: model)); duplicate.move(trace); duplicate.finish(cancelled: false)
             XCTAssertEqual(model.page?.pdfMarkups, marks)
             let empty = try XCTUnwrap(MarkerWordSession(host: host, model: model)); empty.move([.init(x: 500, y: 600), .init(x: 550, y: 600)]); empty.finish(cancelled: false)
+            let miss = try XCTUnwrap(model.markerRecovery)
+            XCTAssertEqual(miss.state, .missed)
+            model.switchToFreehand(miss.id)
+            XCTAssertEqual(model.writingOptions.effectiveMarkerMode, .freehand)
+            XCTAssertNil(model.markerRecovery)
+            model.editWriting { $0.markerMode = .words; $0.markerSnapWords = true }
             XCTAssertEqual(model.inkDisplayGeneration, generation)
             XCTAssertNil(model.page?.addedWordDamage(since: page), "Typed notes do not use the PDF tile cache")
             let cancelled = try XCTUnwrap(MarkerWordSession(host: host, model: model)); cancelled.move(trace); cancelled.finish(cancelled: true)

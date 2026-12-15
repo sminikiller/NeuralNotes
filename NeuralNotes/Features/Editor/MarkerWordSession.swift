@@ -92,10 +92,7 @@ final class MarkerWordSession {
             refreshWords()
             if let selected = picker?.selection(trace: trace, bounds: traceBounds) { model.highlightWords(selected) }
             else {
-                model.status = model.page.map { PageWordIndex.shared.isPreparing($0) } == true
-                    ? "Lettura delle parole in corso: ripassa quando sono pronte"
-                    : "Nessuna parola selezionata. Per disegnare scegli Tratto libero"
-                model.prepareMarkerWords()
+                model.offerMarkerRecovery(trace, index: .shared)
             }
             return
         }

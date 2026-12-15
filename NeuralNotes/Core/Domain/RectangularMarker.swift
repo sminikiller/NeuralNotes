@@ -19,14 +19,38 @@ public enum RectangularMarker {
     /// Horizontal line runs, limited to the user's dragged rectangle. Independent
     /// columns/source groups are never joined across their empty space.
     public static func snapped(_ rect: CGRect, words: [PageWord]) -> [CGRect] {
-        let eligible = words.filter { $0.rect.width > 0 && $0.rect.height > 0 && rect.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) }
-            .sorted { $0.rect.midY == $1.rect.midY ? $0.rect.minX < $1.rect.minX : $0.rect.midY < $1.rect.midY }
-        var rows: [[CGRect]] = [], rowBounds: [CGRect] = []
-        for word in eligible {
-            if let last = rowBounds.last, abs(last.midY - word.rect.midY) <= min(last.height, word.rect.height) * 0.4 {
-                rows[rows.count - 1].append(word.rect); rowBounds[rowBounds.count - 1] = last.union(word.rect)
-            } else { rows.append([word.rect]); rowBounds.append(word.rect) }
+        LineIndex(words: words).snapped(rect)
+    }
+
+    /// Build once per drag. Skip rows outside the selection without scanning
+    /// or sorting the whole PDF page again for every point.
+    public struct LineIndex {
+        private let boxes: [CGRect]
+        public init(words: [PageWord]) {
+            boxes = words.map(\.rect).filter {
+                $0.width > 0 && $0.height > 0 && $0.midX.isFinite && $0.midY.isFinite
+            }.sorted { $0.midY == $1.midY ? $0.minX < $1.minX : $0.midY < $1.midY }
         }
+        public func snapped(_ rect: CGRect) -> [CGRect] {
+            guard !rect.isEmpty else { return [] }
+            var low = 0, high = boxes.count
+            while low < high {
+                let mid = (low + high) / 2
+                if boxes[mid].midY < rect.minY { low = mid + 1 } else { high = mid }
+            }
+            var rows: [[CGRect]] = [], rowBounds: [CGRect] = []
+            for box in boxes.dropFirst(low) {
+                if box.midY > rect.maxY { break }
+                guard rect.contains(CGPoint(x: box.midX, y: box.midY)) else { continue }
+                if let last = rowBounds.last, abs(last.midY - box.midY) <= min(last.height, box.height) * 0.4 {
+                    rows[rows.count - 1].append(box); rowBounds[rowBounds.count - 1] = last.union(box)
+                } else { rows.append([box]); rowBounds.append(box) }
+            }
+            return RectangularMarker.runs(for: rows)
+        }
+    }
+
+    private static func runs(for rows: [[CGRect]]) -> [CGRect] {
         var lines: [CGRect] = []
         for row in rows {
             var run: CGRect?

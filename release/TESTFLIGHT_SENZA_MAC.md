@@ -5,7 +5,7 @@ GitHub compila l’app con Xcode 27 su un Mac nel cloud, la firma con il certifi
 Questa è la **beta interna**: la usi tu (e chi aggiungi al team) per il collaudo sull'iPad.
 - Non passa dalla revisione di Apple.
 - Non richiede backend pubblico né pagine privacy.
-- La beta 249 è firmata con il profilo CloudKit Production e offre la sincronizzazione privata dei quaderni. La copia su iCloud Drive tramite File è disponibile separatamente. [Stato beta](https://github.com/sminikiller/NeuralNotes/actions/runs/47169317816) · [Collaudo iCloud](CLOUDKIT_SCHEMA.md).
+- La beta 255 è firmata con il profilo CloudKit Production e offre la sincronizzazione privata dei quaderni. La copia su iCloud Drive tramite File è disponibile separatamente. [Stato beta](https://github.com/sminikiller/NeuralNotes/actions/runs/49495390250) · [Collaudo iCloud](CLOUDKIT_SCHEMA.md).
 
 Restano attivi i backup su File, l'export nativo e il cloud dell'account, quando il servizio sarà pubblicato. La pubblicazione sull'App Store usa invece il percorso completo di [DELIVERY.md](DELIVERY.md).
 
@@ -147,13 +147,14 @@ Funziona anche dal browser dell'iPad.
 3. Compila così:
    - ramo: quello con questo workflow;
    - scope **testflight**;
-   - **verified_sha**: il commit copiato.
+   - Inserisci il commit copiato in **verified_sha**.
+   - Abilita **testflight_icloud** per la beta con CloudKit di produzione.
 4. Premi **Run workflow**.
 
 Dal PC puoi usare lo stesso comando del primo caricamento, sostituendo il commit:
 
 ```bash
-gh workflow run verify.yml --repo sminikiller/NeuralNotes --ref codex/photo-perspective-sync-center -f scope=testflight -f verified_sha=COMMIT-DI-40-CARATTERI
+gh workflow run verify.yml --repo sminikiller/NeuralNotes --ref codex/library-appearance-apple -f scope=testflight -f verified_sha=COMMIT-DI-40-CARATTERI -f testflight_icloud=true
 ```
 
 Dura circa 10–30 minuti. Se mancano segreti si ferma subito ed elenca solo i loro nomi, prima di qualsiasi firma. Alla fine il registro mostra `Uploaded NeuralNotes`, `EXPORT SUCCEEDED` e `UPLOAD_COMMAND_SUCCEEDED`. Il numero di build cresce da solo a ogni esecuzione.

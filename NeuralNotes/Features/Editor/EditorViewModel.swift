@@ -90,6 +90,7 @@ final class EditorViewModel {
     @ObservationIgnored var pendingHeldShape: (page: UUID, kind: ShapeKind, samples: [StrokeSample])?
     @ObservationIgnored var pendingShapeRecognition: ShapeRecognitionResult?
     @ObservationIgnored var pendingAutomaticRecognition = false
+    var markerRecovery: MarkerRecovery?
     var recognitionNotice: String?
     @ObservationIgnored var recognitionNoticeTask: Task<Void, Never>?
     var shapeStyleRequest = 0
@@ -293,6 +294,7 @@ final class EditorViewModel {
     }
 
     func configureTool() {
+        if markerRecovery != nil, !wordHighlightEnabled { markerRecovery = nil }
         if studyReview && tool != .audioLink { studyReview = false }
         if tool != .text { endTextEdit() }
         if tool != .objects { selectionIncludesInk = false; selectedStrokeIndices = nil }
@@ -329,6 +331,7 @@ final class EditorViewModel {
     func drawingChanged(preservingRecognizedWords: Bool = false, penStart: Int? = nil, markupOnly: Bool = false) {
         guard !loading else { return }
         guard !movingObjects else { return }
+        if markerRecovery != nil { markerRecovery = nil }
         if !markupOnly { inkDisplayGeneration = UUID() }
         zoomWritingController?.mainDrawingChanged()
         if !markupOnly {
@@ -361,6 +364,7 @@ final class EditorViewModel {
     }
 
     func close() async -> Bool {
+        markerRecovery = nil
         cancelHandwriting()
         closeZoomWriting()
         guard !hasActiveStroke else { return false }
@@ -386,6 +390,7 @@ final class EditorViewModel {
     }
 
     private func prepareStroke() {
+        if markerRecovery != nil { markerRecovery = nil }
         cancelMaintenance()
         searchFocus = nil
         recognitionNoticeTask?.cancel(); recognitionNotice = nil
@@ -636,6 +641,7 @@ final class EditorViewModel {
     /// Drop pending editor work and install a fresh drawing container. The caller
     /// has already finished the native stroke and locked input for history/load.
     func replaceInkSession(with drawing: PKDrawing) {
+        markerRecovery = nil
         let delegate = canvas.delegate
         canvas.delegate = nil
         drawingAssistant?.cancel()

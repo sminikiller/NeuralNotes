@@ -4,10 +4,11 @@ import NeuralNotesCore
 @MainActor
 struct ToolPalettePanel: View {
     @Bindable var model: EditorViewModel
+    var showsTitle = true
     @State private var hex = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(model.tool.rawValue).font(.headline)
+            if showsTitle { Text(model.tool.rawValue).font(.headline) }
             if let subject = model.currentWorkspace.activeNamedPalette { swatches(subject.name, colors: subject.colors) }
             swatches("Preferiti", colors: model.activePalette.favorites)
             swatches("Ultimi tre colori", colors: model.activePalette.recentColors)

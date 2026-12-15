@@ -85,6 +85,23 @@ final class EditorQuickActionsUITests: XCTestCase {
         var restored = try yellowPixels()
         while restored <= baseline + 30, Date() < restoredDeadline { try await Task.sleep(for: .milliseconds(100)); restored = try yellowPixels() }
         XCTAssertGreaterThan(restored, baseline + 30)
+
+        // A miss must offer a fallback without marking blank paper or changing
+        // the successful selection. The shortcut should open the actual freehand mode.
+        canvas.coordinate(withNormalizedOffset: .init(dx: 0.35, dy: 0.68)).press(forDuration: 0.05,
+            thenDragTo: canvas.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: 0.68)))
+        let fallback = app.buttons["useFreehandMarker"]
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+        fallback.tap()
+        XCTAssertGreaterThan(try yellowPixels(), baseline + 30)
+        app.buttons["tool-Evidenziatore"].press(forDuration: 0.6)
+        let width = app.sliders["markerActualWidth"]
+        XCTAssertTrue(width.waitForExistence(timeout: 5))
+        XCTAssertTrue(width.isHittable)
+        width.adjust(toNormalizedSliderPosition: 0.5)
+        XCTAssertEqual(width.normalizedSliderPosition, 0.5, accuracy: 0.05)
+        let freehand = XCTAttachment(screenshot: app.screenshot())
+        freehand.name = "marker-freehand-width"; freehand.lifetime = .keepAlways; add(freehand)
     }
     @MainActor func testFeatureGuideSearchStepsAndCompletionPersist() {
         continueAfterFailure = false
