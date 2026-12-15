@@ -37,15 +37,18 @@ final class LibraryLifecycleUITests: XCTestCase {
         XCTAssertEqual(undo.label, "Annulla eliminazione")
         XCTAssertFalse(book.exists)
 
-        let trash = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "libraryTrash", "Cestino")).firstMatch
-        if !trash.waitForExistence(timeout: 3) || !trash.isHittable {
-            let sidebar = app.buttons["ToggleSidebar"].firstMatch
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
-            sidebar.tap()
+        // SwiftUI exposes both the decorative icon and the full-width text
+        // with this identifier. Only the row should be used for navigation.
+        let trash = app.staticTexts["libraryTrash"].firstMatch
+        if !trash.waitForExistence(timeout: 3) {
+            let showSidebar = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "ToggleSidebar", "Mostra barra laterale")).firstMatch
+            XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
+            showSidebar.tap()
         }
         XCTAssertTrue(trash.waitForExistence(timeout: 5))
-        trash.tap()
+        XCTAssertEqual(trash.label, "Cestino")
+        trash.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let restore = app.buttons["restoreNotebook-" + String(originalID.dropFirst("notebook-".count))]
         XCTAssertTrue(restore.waitForExistence(timeout: 8))
         XCTAssertEqual(restore.label, "Ripristina Biologia")
