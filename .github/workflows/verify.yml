@@ -186,7 +186,8 @@ jobs:
     runs-on: ${{ inputs.scope == 'delivery' && 'macos-26' || inputs.playground_xcode == '26.6' && 'macos-26' || inputs.playground_xcode == '15.4' && 'macos-14' || 'macos-15' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.scope == 'delivery' && '26.6' || inputs.playground_xcode || '16.4' }}.app/Contents/Developer
-    timeout-minutes: 25
+    # Release builds both targets before starting a fresh simulator for the launch check.
+    timeout-minutes: ${{ (inputs.scope == 'delivery' || inputs.playground_configuration == 'Release') && 45 || 25 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0

@@ -14,6 +14,14 @@ Con **Evidenziatore → Parole** puoi recuperare una sottolineatura fatta mentre
 
 [Verifica del 15 dicembre 2026](https://github.com/sminikiller/NeuralNotes/actions/runs/49575762280) sul [codice verificato](https://github.com/sminikiller/NeuralNotes/tree/24ad5c977618d9b6662a9b6f296843a9f74af3c1) con Xcode 27. Sono passati 560 test Core, 328 nativi, 4 di interfaccia e la compilazione Release. Il pacchetto Playgrounds compilato con Xcode 26.6 ha superato la prova di avvio su simulatore iPad.
 
+### Evidenziazione e ricerca dopo la beta 257
+
+- **PDF e scansioni.** L’evidenziatore prepara una volta le posizioni delle parole e delle righe. Finché la punta resta sulla stessa parola, l’anteprima mantiene i rettangoli già calcolati. Con **Rettangolo → Aggancia alle righe del PDF**, evidenziare e annullare sulla scansione conserva le parole riconosciute.
+- **Foto e livelli.** Aggiungere un’evidenziazione su una foto aggiorna la zona interessata sulle pagine a livello singolo. Quando riapri un quaderno durante il riconoscimento, la nuova finestra può completare la lettura anche in presenza di caselle bloccate.
+- **Documento affiancato.** Nel PDF o nelle slide con testo ricercabile, scrivi almeno due caratteri. Premi **Cerca** sulla tastiera o tocca la freccia verso il basso per selezionare la prima occorrenza. La freccia verso l’alto parte dall’ultima. **200+** indica che puoi scorrere le prime 200 corrispondenze. Cambiando ricerca, una selezione fatta a mano rimane disponibile.
+
+Nella [prima verifica](https://github.com/sminikiller/NeuralNotes/actions/runs/49621790405) il test su due ricerche da 200 e 201 occorrenze ha impiegato 21,47 secondi. Dopo aver raggruppato gli aggiornamenti di PDFKit, [lo stesso scenario sul simulatore](https://github.com/sminikiller/NeuralNotes/actions/runs/49630395178) ha richiesto 1,23 secondi e due aggiornamenti per ricerca. I tempi riguardano il test completo. La fluidità alla punta della Pencil si misura separatamente con le [prove su iPad](docs/COLLAUDO_FLUIDITA_EDITOR.md).
+
 ## Funzioni disponibili
 
 | Area | Cosa puoi fare |
