@@ -43,6 +43,8 @@ final class SelectionTransferTests: XCTestCase {
             XCTAssertEqual(destination.width, 600); XCTAssertNil(destination.pdfFile)
             XCTAssertEqual(destination.images.first?.perspective, .full); XCTAssertEqual(destination.images.first?.photoQuarterTurns, 1)
             XCTAssertNotEqual(destination.images.first?.id, image.id)
+            XCTAssertEqual(model.selectedIDs, Set(destination.objectIDs))
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [0])
             let sourceAfter = try await model.workspace.pageSnapshot(origin.id)
             XCTAssertTrue(sourceAfter.images.isEmpty); XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
             _ = try await model.workspace.cleanUnusedFiles()
@@ -69,6 +71,8 @@ final class SelectionTransferTests: XCTestCase {
             XCTAssertEqual(model.pages.map(\.id), [destination.id, origin.id])
             XCTAssertNotEqual(destination.texts.first?.id, note.id); XCTAssertEqual(destination.texts.first?.text, note.text)
             XCTAssertNotEqual(EditorInkSignatures.make(model.canvas.drawing), signature)
+            XCTAssertEqual(model.selectedIDs, Set(destination.objectIDs))
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [0])
             let source = try await model.workspace.pageSnapshot(origin.id)
             XCTAssertEqual(source, origin, "Copia non scrive neppure una nuova intestazione sulla pagina di origine.")
             let sourceInk = try await model.workspace.drawing(source); XCTAssertEqual(sourceInk, bytes)
@@ -91,6 +95,8 @@ final class SelectionTransferTests: XCTestCase {
             await model.transferSelection(to: target.id, copy: true)
             XCTAssertNil(model.error)
             let copied = try XCTUnwrap(model.page?.texts.first)
+            XCTAssertEqual(model.selectedIDs, [copied.id])
+            XCTAssertFalse(model.selectionIncludesInk); XCTAssertNil(model.selectedStrokeIndices)
             XCTAssertLessThan(copied.width, 240); XCTAssertLessThan(copied.fontSize, 32); XCTAssertNotNil(copied.rtf)
             XCTAssertEqual(copied.text, text.text); XCTAssertNotEqual(copied.id, text.id)
             let unchanged = try await model.workspace.pageSnapshot(source.id); XCTAssertEqual(unchanged, source)
@@ -99,6 +105,55 @@ final class SelectionTransferTests: XCTestCase {
             await model.performRedo(); XCTAssertEqual(model.page?.texts.first, copied)
         }
     }
+    @MainActor func testTransferOntoExistingWorkKeepsOnlyInsertedStrokesAndObjectsSelected() async throws {
+        for copy in [true, false] {
+            try await fixture { model in
+                let note = TextElement(text: "Fonte")
+                model.page?.texts = [note]
+                let original = PKDrawing(strokes: [ink().strokes[0], ink().strokes[0]])
+                model.canvas.drawing = original; model.drawingChanged()
+                let saved = await model.flush(); XCTAssertTrue(saved)
+                let origin = try XCTUnwrap(model.page)
+                let storedInk = try await model.workspace.drawing(origin)
+                let sourceBytes = try XCTUnwrap(storedInk)
+                let first = TextElement(text: "A"), second = TextElement(text: "B")
+                let existingInk = ink()
+                var target = PageSnapshot()
+                target.texts = [first, second]; target.objectOrder = [second.id, first.id]
+                target = try await model.workspace.addPage(target)
+                target.revision += 1
+                let targetBytes = existingInk.dataRepresentation()
+                target = try await model.workspace.save(target, drawing: targetBytes)
+                model.pages = try await model.workspace.pages()
+                model.chooseTool(.lasso); model.history.clear()
+                // Copy a mixed selection, then exercise the ink-only move path.
+                model.selectedIDs = copy ? [note.id] : []
+                model.selectionIncludesInk = true; model.selectedStrokeIndices = [0]
+                await model.transferSelection(to: target.id, copy: copy)
+                XCTAssertNil(model.error); XCTAssertEqual(model.page?.id, target.id)
+                XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+                XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [1])
+                let transferred = try XCTUnwrap(model.page)
+                let added = transferred.texts.dropFirst(2).map(\.id)
+                XCTAssertEqual(added.count, copy ? 1 : 0); XCTAssertFalse(added.contains(note.id))
+                XCTAssertEqual(model.selectedIDs, Set(added))
+                XCTAssertEqual(transferred.orderedObjectIDs, [second.id, first.id] + added)
+
+                model.deleteSelectedObject()
+                XCTAssertEqual(model.page?.texts, target.texts)
+                XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, try PKDrawing(data: targetBytes)))
+                await model.performUndo()
+                XCTAssertEqual(model.page?.texts, transferred.texts)
+                XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+                await model.performUndo()
+                XCTAssertNil(model.error); XCTAssertEqual(model.page?.id, origin.id)
+                XCTAssertEqual(model.page?.texts, origin.texts)
+                XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, try PKDrawing(data: sourceBytes)))
+                XCTAssertFalse(model.canUndo)
+            }
+        }
+    }
+
     @MainActor func testCopyRenewsInternalTargetsAndDetachesTheUnselectedExternalTarget() async throws {
         try await fixture { model in
             let a = ShapeElement(kind: .rectangle, x: 100, y: 100, width: 80, height: 60)

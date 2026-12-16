@@ -30,6 +30,118 @@ final class EditorIntegrationTests: XCTestCase {
         }
     }
     @MainActor
+    func testDuplicateMixedSelectionKeepsClipboardMediaAndStrokeAudioInOneUndo() async throws {
+        try await withEditor { model in
+            let saved = TextElement(text: "Prima copia"), other = TextElement(text: "Da duplicare")
+            let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+                UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            }
+            let file = try await model.workspace.storeImage(data)
+            let image = ImageElement(file: file, width: 80, height: 80)
+            model.installNativeInk(PKDrawing(strokes: [
+                inkStroke([CGPoint(x: 30, y: 20), CGPoint(x: 180, y: 20)]),
+                inkStroke([CGPoint(x: 30, y: 90), CGPoint(x: 180, y: 90)])
+            ]))
+            let keys = EditorInkSignatures.make(model.canvas.drawing)
+            let anchor = StrokeAnchor(signature: keys[1], audioSessionID: UUID(), seconds: 3)
+            model.mutatePage("Fixture") {
+                $0.texts = [saved, other]; $0.images = [image]; $0.anchors = [anchor]
+                $0.aboveInkObjects = [image.id]; $0.objectOrder = [saved.id, other.id, image.id]
+            }
+            model.chooseTool(.objects); model.selectedObjectID = saved.id
+            XCTAssertTrue(model.copySelection())
+            let count = UIPasteboard.general.changeCount
+            model.selectedIDs = [other.id, image.id]; model.selectionIncludesInk = true; model.selectedStrokeIndices = [1]
+            model.duplicateSelectedObject()
+            let result = try XCTUnwrap(model.page)
+            let textCopy = try XCTUnwrap(result.texts.last), imageCopy = try XCTUnwrap(result.images.last)
+            XCTAssertEqual(result.texts.count, 3); XCTAssertEqual(result.images.count, 2)
+            XCTAssertNotEqual(textCopy.id, other.id); XCTAssertEqual(textCopy.text, other.text)
+            XCTAssertNotEqual(imageCopy.id, image.id); XCTAssertEqual(imageCopy.file, file)
+            XCTAssertEqual(imageCopy.x, image.x + 20); XCTAssertEqual(textCopy.y, other.y + 20)
+            XCTAssertEqual(result.aboveInkObjects, [image.id, imageCopy.id])
+            XCTAssertEqual(result.objectOrder, [saved.id, other.id, image.id, textCopy.id, imageCopy.id])
+            XCTAssertEqual(model.selectedIDs, [textCopy.id, imageCopy.id])
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [2])
+            let ink = model.canvas.drawing
+            XCTAssertEqual(ink.strokes.count, 3)
+            let last = try XCTUnwrap(ink.strokes.last)
+            XCTAssertEqual(last.renderBounds.midY, ink.strokes[1].renderBounds.midY + 20, accuracy: 1)
+            let fresh = try XCTUnwrap(result.anchors.last)
+            XCTAssertEqual(result.anchors.first, anchor); XCTAssertNotEqual(fresh.id, anchor.id)
+            XCTAssertEqual(fresh.audioSessionID, anchor.audioSessionID); XCTAssertEqual(fresh.seconds, anchor.seconds)
+            XCTAssertNotEqual(fresh.signature, anchor.signature); XCTAssertEqual(fresh.signature, EditorInkSignatures.make(ink).last)
+            XCTAssertEqual(UIPasteboard.general.changeCount, count)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.texts, [saved, other]); XCTAssertEqual(model.page?.images, [image])
+            XCTAssertEqual(model.page?.anchors, [anchor]); XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+            await model.pasteSelection()
+            XCTAssertEqual(model.page?.texts.map(\.text), [saved.text, other.text, saved.text])
+            XCTAssertEqual(model.page?.images, [image]); XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+        }
+    }
+
+    @MainActor
+    func testDuplicateSingleTextAndInkOnlyPreserveThePriorInternalClipboard() async throws {
+        try await withEditor { model in
+            let original = TextElement(text: "Paragrafo"), tape = StudyTape()
+            model.mutatePage("Fixture") { $0.texts = [original]; $0.tapes = [tape] }
+            model.chooseTool(.objects); model.selectedObjectID = tape.id
+            XCTAssertTrue(model.copySelection())
+            let count = UIPasteboard.general.changeCount
+            model.selectedObjectID = original.id
+            model.duplicateSelectedObject()
+            let page = try XCTUnwrap(model.page), copy = try XCTUnwrap(page.texts.last)
+            XCTAssertEqual(page.texts.count, 2); XCTAssertNotEqual(copy.id, original.id)
+            XCTAssertEqual(model.selectedIDs, [copy.id]); XCTAssertFalse(model.selectionIncludesInk)
+            XCTAssertFalse(RichText.bounds(original, pageHeight: page.height).intersects(RichText.bounds(copy, pageHeight: page.height)))
+            await model.performUndo()
+            XCTAssertEqual(model.page?.texts, [original])
+            model.installNativeInk(PKDrawing(strokes: [inkStroke([CGPoint(x: 10, y: 30), CGPoint(x: 90, y: 30)])]))
+            model.selectionIncludesInk = true
+            model.duplicateSelectedObject()
+            XCTAssertTrue(model.selectedIDs.isEmpty); XCTAssertEqual(model.selectedStrokeIndices, [1])
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+            XCTAssertEqual(UIPasteboard.general.changeCount, count)
+            await model.performUndo()
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+            await model.pasteSelection()
+            XCTAssertEqual(model.page?.tapes?.count, 2); XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+        }
+    }
+
+    @MainActor
+    func testDuplicateDiagramRemapsInternalEdgesAndAnchorsOnTheSameTranslucentLayer() async throws {
+        try await withEditor { model in
+            var page = try XCTUnwrap(model.page), layer = PageLayer(name: "Schema")
+            layer.opacity = 0.6
+            page.layers = [PageLayer(id: page.id, name: "Base"), layer]
+            model.page = page; model.activeLayerID = layer.id
+            model.addShape(.rectangle); let first = try XCTUnwrap(model.selectedObjectID)
+            _ = try XCTUnwrap(model.createDiagramBlock(from: first, side: .right))
+            let edge = try XCTUnwrap(model.page?.connectors?.first)
+            let anchor = StrokeAnchor(signature: "connector:\(edge.id)", audioSessionID: UUID(), seconds: 12)
+            model.mutatePage("Audio") { $0.connectors?[0].audioAnchor = anchor }
+            let original = try XCTUnwrap(model.page)
+            model.selectedIDs = Set(original.shapes?.map(\.id) ?? [])
+            model.duplicateSelectedObject()
+            let result = try XCTUnwrap(model.page), copied = try XCTUnwrap(result.connectors?.last)
+            let blocks = Array((result.shapes ?? []).dropFirst(2))
+            XCTAssertEqual(blocks.count, 2); XCTAssertEqual(result.connectors?.count, 2)
+            XCTAssertNotEqual(copied.id, edge.id); XCTAssertEqual(copied.layerID, layer.id)
+            XCTAssertEqual(copied.from.objectID, blocks.first?.id); XCTAssertEqual(copied.to.objectID, blocks.last?.id)
+            XCTAssertEqual(model.selectedIDs, Set(blocks.map(\.id) + [copied.id]))
+            let newAnchor = try XCTUnwrap(copied.audioAnchor)
+            XCTAssertNotEqual(newAnchor.id, anchor.id); XCTAssertEqual(newAnchor.signature, "connector:\(copied.id)")
+            XCTAssertEqual(newAnchor.layerID, layer.id); XCTAssertEqual(newAnchor.audioSessionID, anchor.audioSessionID)
+            XCTAssertEqual(result.layers, original.layers)
+            try PageValidation.validate(result)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.shapes, original.shapes); XCTAssertEqual(model.page?.connectors, original.connectors)
+        }
+    }
+
+    @MainActor
     func testInkStillSavesWhenWorkspaceSettingsCatalogIsUnreadable() async throws {
         try await withEditor { model in
             try await model.workspace.setEditorWorkspaces(model.workspaces)

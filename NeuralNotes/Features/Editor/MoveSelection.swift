@@ -85,22 +85,23 @@ extension EditorViewModel {
                 return DiagramLabels.scaling(value, by: Double(scale))
             }
             if !copy {
-            source.texts.removeAll { ids.contains($0.id) }; source.images.removeAll { ids.contains($0.id) }
-            source.shapes?.removeAll { ids.contains($0.id) }; source.tapes?.removeAll { ids.contains($0.id) }; source.pruneObjectReferences()
-            source.connectors?.removeAll { ids.contains($0.id) }; source.pruneObjectReferences()
+                source.texts.removeAll { ids.contains($0.id) }; source.images.removeAll { ids.contains($0.id) }
+                source.shapes?.removeAll { ids.contains($0.id) }; source.tapes?.removeAll { ids.contains($0.id) }
+                source.connectors?.removeAll { ids.contains($0.id) }; source.pruneObjectReferences()
             }
             destination.texts += moving.texts; destination.images += moving.images
             destination.shapes = (destination.shapes ?? []) + (moving.shapes ?? [])
             destination.tapes = (destination.tapes ?? []) + (moving.tapes ?? [])
             destination.connectors = (destination.connectors ?? []) + (moving.connectors ?? [])
-            destination.objectOrder = destination.orderedObjectIDs.filter { !moving.objectIDs.contains($0) } + moving.orderedObjectIDs
+            destination.objectOrder = destinationBefore.orderedObjectIDs + moving.orderedObjectIDs
             destination.aboveInkObjects = (destination.aboveInkObjects ?? []) + (moving.aboveInkObjects ?? [])
-            let keptIndices = originalInk.strokes.indices.filter { !selectedInk.contains($0) }
-            let movedIndices = originalInk.strokes.indices.filter { selectedInk.contains($0) }
-            let remaining = copy ? originalInk : PKDrawing(strokes: keptIndices.map { originalInk.strokes[$0] })
-            var freshDate = max(Date().timeIntervalSince1970, (originalInk.strokes + destinationInk.strokes).map { $0.path.creationDate.timeIntervalSince1970 }.max() ?? 0) + 1
-            let appended = PKDrawing(strokes: destinationInk.strokes + movedIndices.map { i in
-                let stroke = originalInk.strokes[i]
+            let originalStrokes = originalInk.strokes, targetStrokes = destinationInk.strokes
+            let keptIndices = copy ? [] : originalStrokes.indices.filter { !selectedInk.contains($0) }
+            let movedIndices = originalStrokes.indices.filter { selectedInk.contains($0) }
+            let remaining = copy ? originalInk : PKDrawing(strokes: keptIndices.map { originalStrokes[$0] })
+            var freshDate = copy && !movedIndices.isEmpty ? EditorInkSignatures.nextDate(originalStrokes, targetStrokes) : 0
+            let appended = PKDrawing(strokes: targetStrokes + movedIndices.map { i in
+                let stroke = originalStrokes[i]
                 let path: PKStrokePath
                 if copy {
                     path = PKStrokePath(controlPoints: Array(stroke.path), creationDate: Date(timeIntervalSince1970: freshDate)); freshDate += 0.001
@@ -117,7 +118,7 @@ extension EditorViewModel {
                         newSignatures: keptSignatures, retainedOriginalIndices: keptIndices, pageID: source.id, layerID: sourceOwner)
                 }
                 for (offset, oldIndex) in movedIndices.enumerated() {
-                    let key = sourceKeys[oldIndex], newKey = targetKeys[destinationInk.strokes.count + offset]
+                    let key = sourceKeys[oldIndex], newKey = targetKeys[targetStrokes.count + offset]
                     for anchor in matching where anchor.signature == key.signature && (anchor.strokeOccurrence == nil || anchor.strokeOccurrence == key.occurrence) {
                         var value = anchor; value.id = UUID(); value.signature = newKey.signature
                         value.layerID = destinationOwner == destination.id ? nil : destinationOwner; value.strokeOccurrence = newKey.occurrence
@@ -132,13 +133,13 @@ extension EditorViewModel {
             }
             for (offset, oldIndex) in movedIndices.enumerated() {
                 destination.anchors += (anchors[oldSignatures[oldIndex]] ?? []).map { anchor in
-                    StrokeAnchor(signature: appendedSignatures[destinationInk.strokes.count + offset], audioSessionID: anchor.audioSessionID, seconds: anchor.seconds)
+                    StrokeAnchor(signature: appendedSignatures[targetStrokes.count + offset], audioSessionID: anchor.audioSessionID, seconds: anchor.seconds)
                 }
             }
             }
             if let payload = sourceBefore.selectionComposition(owner: sourceOwner, signatures: oldSignatures,
                 inkIndices: selectedInk, objectIDs: ids) {
-                let mapping = Dictionary(zip(movedIndices.map { oldSignatures[$0] }, appendedSignatures.dropFirst(destinationInk.strokes.count)),
+                let mapping = Dictionary(zip(movedIndices.map { oldSignatures[$0] }, appendedSignatures.dropFirst(targetStrokes.count)),
                     uniquingKeysWith: { first, _ in first })
                 try destination.appendComposition(payload.remapping(objects: movingIDs, strokes: mapping), owner: destinationOwner,
                     original: destinationBefore, originalInk: EditorInkSignatures.make(destinationInk))
@@ -166,13 +167,26 @@ extension EditorViewModel {
             let change = EditorDiskChange(before: before, after: after, beforeOrder: oldOrder, afterOrder: newOrder,
                 beforePage: source.id, afterPage: destination.id, beforeLayerID: sourceOwner, afterLayerID: destinationOwner)
             try await applyDiskChange(change, label: copy ? "Copia selezione tra pagine" : "Sposta selezione tra pagine")
-            selectedIDs = Set(moving.objectIDs); selectionIncludesInk = false; selectedStrokeIndices = nil
+            // The disk commit can succeed even if reloading the destination fails.
+            // Never project the transferred selection onto a different page or layer.
+            if page?.id == destination.id, drawingLayerID == destinationOwner,
+               canvas.drawing.strokes.count == appended.strokes.count {
+                if tool != .objects && tool != .lasso { chooseTool(.objects) }
+                selectInsertedContent(Set(movingIDs.values), strokes: targetStrokes.count..<appended.strokes.count)
+            }
             scheduleMaintenance()
         } catch { self.error = error.localizedDescription }
     }
 }
 
 enum EditorInkSignatures {
+    static func nextDate(_ existing: [PKStroke], _ incoming: [PKStroke]) -> TimeInterval {
+        var latest = Date().timeIntervalSince1970
+        for stroke in existing { latest = max(latest, stroke.path.creationDate.timeIntervalSince1970) }
+        for stroke in incoming { latest = max(latest, stroke.path.creationDate.timeIntervalSince1970) }
+        return latest + 1
+    }
+
     static func make(_ drawing: PKDrawing) -> [String] {
         var occurrences: [String: Int] = [:]
         return drawing.strokes.map { stroke in

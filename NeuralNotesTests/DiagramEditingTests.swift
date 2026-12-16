@@ -65,6 +65,38 @@ final class DiagramEditingTests: XCTestCase {
             await model.performUndo(); XCTAssertEqual(model.page?.shapes, original.shapes); XCTAssertEqual(model.page?.connectors, original.connectors)
         }
     }
+    @MainActor func testCutMovesInternalArrowOnceAndLeavesTheExternalConnectionOnTheSource() async throws {
+        try await fixture { model in
+            model.addShape(.rectangle)
+            let first = try XCTUnwrap(model.selectedObjectID)
+            let second = try XCTUnwrap(model.createDiagramBlock(from: first, side: .right))
+            let external = try XCTUnwrap(model.createDiagramBlock(from: second, side: .bottom))
+            let original = try XCTUnwrap(model.page)
+            model.history.clear()
+            model.selectedIDs = [first, second]
+            model.cutSelection()
+            XCTAssertEqual(model.page?.shapes?.map(\.id), [external])
+            XCTAssertEqual(model.page?.connectors?.count, 1)
+            let kept = try XCTUnwrap(model.page?.connectors?.first)
+            XCTAssertNil(kept.from.objectID); XCTAssertEqual(kept.to.objectID, external)
+
+            await model.pasteSelection()
+            let pasted = try XCTUnwrap(model.page)
+            XCTAssertEqual(pasted.connectors?.count, 2)
+            let edge = try XCTUnwrap(pasted.connectors?.last)
+            let inserted = try XCTUnwrap(pasted.shapes).dropFirst().map(\.id)
+            XCTAssertEqual(inserted.count, 2)
+            XCTAssertEqual(edge.from.objectID, inserted.first); XCTAssertEqual(edge.to.objectID, inserted.last)
+            XCTAssertEqual(model.selectedIDs, Set(inserted + [edge.id]))
+            await model.performUndo()
+            XCTAssertEqual(model.page?.connectors, [kept])
+            await model.performUndo()
+            XCTAssertEqual(model.page?.connectors, original.connectors)
+            XCTAssertEqual(model.page?.shapes, original.shapes)
+            XCTAssertFalse(model.canUndo)
+        }
+    }
+
     @MainActor func testRichLabelRendersBlueGlyphsInPDFAndUndoRestoresTheOriginalShape() async throws {
         try await fixture { model in
             model.addShape(.rectangle); let page = try XCTUnwrap(model.page), shape = try XCTUnwrap(page.shapes?.first)

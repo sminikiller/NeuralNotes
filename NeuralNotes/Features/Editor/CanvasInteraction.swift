@@ -617,7 +617,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     func hit(_ point: CGPoint) -> UUID? {
         guard let host, let model else { return nil }
         let margin = 14 / max(host.canvas.zoomScale, 0.1)
-        if model.selectedIDs.count == 1, let id = model.selectedObjectID,
+        if !model.selectionIncludesInk, model.selectedIDs.count == 1, let id = model.selectedObjectID,
            let rect = objectRect(id), CGRect(x: rect.maxX - margin, y: rect.maxY - margin, width: margin * 2, height: margin * 2).contains(point) { return id }
         if let id = allIDs.reversed().first(where: { id in
             if let page = model.page, let connector = page.connectors?.first(where: { $0.id == id }) {
@@ -633,7 +633,8 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
                    ShapeGeometry.contains(at, polygon: outline) { return true }
                 return ShapeGeometry.hit(at, shape: shape, zoom: host.canvas.zoomScale)
             }
-            return objectRect(id)?.contains(point) == true
+            guard let page = model.page, let frame = rectangularFrame(id, in: page) else { return false }
+            return frame.box.contains(point.applying(frame.transform.inverted()))
         }) { return id }
         return model.selectionIncludesInk && model.selectedInkBounds.contains(point) ? inkID : nil
     }
@@ -655,6 +656,28 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         }
         return nil
     }
+    // Keep the local rectangle for picking. Its enclosing rectangle is only
+    // appropriate for layout, since the corners may expose another object.
+    private func rectangularFrame(_ id: UUID, in page: PageSnapshot) -> (box: CGRect, transform: CGAffineTransform)? {
+        if let tape = page.tapes?.first(where: { $0.id == id }) {
+            return (CGRect(x: tape.x, y: tape.y, width: tape.width, height: tape.height), .identity)
+        }
+        if let image = page.images.first(where: { $0.id == id }) {
+            let box = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
+            let angle = (image.rotation ?? 0).truncatingRemainder(dividingBy: 360)
+            // Quarter-turn images already store their displayed width and height.
+            if angle.truncatingRemainder(dividingBy: 90) == 0 { return (box, .identity) }
+            let transform = CGAffineTransform(translationX: box.midX, y: box.midY)
+                .rotated(by: angle * .pi / 180).translatedBy(x: -box.midX, y: -box.midY)
+            return (box, transform)
+        }
+        if let text = page.texts.first(where: { $0.id == id }) {
+            let box = RichText.bounds(text, pageHeight: page.height)
+            let transform = (text.rotation ?? 0) == 0 ? CGAffineTransform.identity : RichText.rotation(text, pageHeight: page.height)
+            return (box, transform)
+        }
+        return nil
+    }
     private func objectRect(_ id: UUID, visual: Bool = true) -> CGRect? {
         guard let page = model?.page else { return nil }
         if let connector = page.connectors?.first(where: { $0.id == id }) {
@@ -662,17 +685,6 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             var box = ConnectorGeometry.bounds(connector, objects: objects).cgRect
             if let label = DiagramLabels.connector(connector, objects: objects, page: page) { box = box.union(label.box) }
             return box
-        }
-        if let tape = page.tapes?.first(where: { $0.id == id }) { return CGRect(x: tape.x, y: tape.y, width: tape.width, height: tape.height) }
-        if let image = page.images.first(where: { $0.id == id }) {
-            let box = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
-            let angle = image.rotation ?? 0
-            // Quarter-turn images already store their visual width/height.
-            guard visual, abs(angle.truncatingRemainder(dividingBy: 180)) != 90 else { return box }
-            let transform = CGAffineTransform(translationX: -box.midX, y: -box.midY)
-                .concatenating(CGAffineTransform(rotationAngle: angle * .pi / 180))
-                .concatenating(CGAffineTransform(translationX: box.midX, y: box.midY))
-            return box.applying(transform)
         }
         if let shape = page.shapes?.first(where: { $0.id == id }) {
             let box = CGRect(x: shape.x, y: shape.y, width: shape.width, height: shape.height)
@@ -684,11 +696,8 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
             }
             return box
         }
-        if let text = page.texts.first(where: { $0.id == id }) {
-            let box = RichText.bounds(text, pageHeight: page.height)
-            return visual ? box.applying(RichText.rotation(text, pageHeight: page.height)) : box
-        }
-        return nil
+        guard let frame = rectangularFrame(id, in: page) else { return nil }
+        return visual ? frame.box.applying(frame.transform) : frame.box
     }
 }
 
@@ -703,7 +712,7 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
             model.chooseTool(.objects)
         }
         let isImage = model.page?.images.contains(where: { $0.id == id }) == true
-        if isImage || (id != inkID && !model.selectedIDs.contains(id)) { model.selectedObjectID = id }
+        if id != inkID && !model.selectedIDs.contains(id) { model.selectedObjectID = id }
         refresh()
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let model = self?.model else { return nil }
@@ -729,15 +738,16 @@ extension CanvasInteraction: UIContextMenuInteractionDelegate {
                 }
             }
             let cut = UIAction(title: "Taglia", image: UIImage(systemName: "scissors")) { _ in model.cutSelection() }
-            if id == self?.inkID { return UIMenu(children: [cut, copy, duplicate, remove]) }
+            if id == self?.inkID || model.selectionIncludesInk { return UIMenu(children: [cut, copy, duplicate, remove]) }
             let paste = UIAction(title: "Incolla", image: UIImage(systemName: "doc.on.clipboard")) { _ in Task { await model.pasteSelection() } }
-            if isImage {
+            if isImage && model.selectedIDs.count == 1 {
                 let crop = UIAction(title: "Ritaglia", image: UIImage(systemName: "crop")) { _ in model.imageCropRequest += 1 }
                 let straighten = UIAction(title: "Raddrizza", image: UIImage(systemName: "viewfinder")) { _ in model.imageStraightenRequest += 1 }
                 let more = UIMenu(title: "Altre azioni", children: [straighten, duplicate, front, back, lock, ai])
                 return UIMenu(children: [copy, paste, cut, crop, remove, more])
             }
-            var items: [UIMenuElement] = [edit, cut, copy, paste, duplicate, ai, UIMenu(title: "Livelli", children: [front, back, lock]), remove]
+            var items: [UIMenuElement] = [cut, copy, paste, duplicate, ai, UIMenu(title: "Livelli", children: [front, back, lock]), remove]
+            if !isImage { items.insert(edit, at: 0) }
             if model.page?.shapes?.contains(where: { $0.id == id }) == true || model.page?.connectors?.contains(where: { $0.id == id }) == true {
                 items.insert(UIAction(title: "Modifica etichetta", image: UIImage(systemName: "textformat")) { _ in model.editDiagramLabel(id) }, at: 1)
             }

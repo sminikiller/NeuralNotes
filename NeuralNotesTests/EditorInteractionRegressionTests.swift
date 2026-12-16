@@ -293,6 +293,80 @@ final class EditorInteractionRegressionTests: XCTestCase {
             XCTAssertEqual(host.interaction?.hit(CGPoint(x: at.x, y: at.y)), arc.id)
         }
     }
+    @MainActor func testRotatedImageAndTextPickOnlyTheVisibleRectangleAboveAnotherObject() async throws {
+        try await fixture { model, host in
+            model.chooseTool(.lasso)
+            let interaction = try XCTUnwrap(host.interaction)
+            let back = ShapeElement(kind: .rectangle, x: 50, y: 50, width: 400, height: 400)
+            model.page?.shapes = [back]
+            var photo = ImageElement(file: "attachments/photo.png", width: 200, height: 40)
+            photo.x = 150; photo.y = 230
+            model.page?.objectOrder = [back.id, photo.id]
+            for angle in [0.0, 90, 180, 270, -90] {
+                // Image dimensions are already swapped in storage for quarter turns.
+                photo.rotation = angle
+                model.page?.images = [photo]
+                XCTAssertEqual(interaction.hit(CGPoint(x: 330, y: 250)), photo.id, "Image at \(angle)°")
+                XCTAssertEqual(interaction.hit(CGPoint(x: 250, y: 330)), back.id, "Image at \(angle)°")
+            }
+            photo.rotation = 45
+            model.page?.images = [photo]
+            XCTAssertEqual(interaction.hit(CGPoint(x: 300, y: 300)), photo.id)
+            XCTAssertEqual(interaction.hit(CGPoint(x: 300, y: 200)), back.id)
+
+            model.page?.images = []
+            var text = TextElement(text: "Prova")
+            text.x = 150; text.y = 235; text.width = 200; text.fontSize = 20
+            model.page?.objectOrder = [back.id, text.id]
+            let page = try XCTUnwrap(model.page)
+            let box = RichText.bounds(text, pageHeight: page.height)
+            for angle in [0.0, 90, 270, -45] {
+                text.rotation = angle
+                model.page?.texts = [text]
+                let inside: CGPoint
+                switch angle {
+                case 0: inside = CGPoint(x: box.midX + 60, y: box.midY)
+                case -45: inside = CGPoint(x: box.midX + 60, y: box.midY - 60)
+                default: inside = CGPoint(x: box.midX, y: box.midY + 60)
+                }
+                XCTAssertEqual(interaction.hit(inside), text.id, "Text at \(angle)°")
+                let outside = CGPoint(x: box.midX + 60, y: box.midY + 60)
+                XCTAssertEqual(interaction.hit(outside), back.id, "Text at \(angle)°")
+            }
+        }
+    }
+
+    @MainActor func testPhotoContextMenuKeepsSelectedObjectsAndInkUntilPressingAnUnselectedPhoto() async throws {
+        try await fixture { model, host in
+            let interaction = try XCTUnwrap(host.interaction)
+            let menu = UIContextMenuInteraction(delegate: interaction)
+            let photo = ImageElement(file: "attachments/photo.png", width: 120, height: 80)
+            var other = ImageElement(file: photo.file, width: 120, height: 80)
+            other.x = 400
+            var text = TextElement(text: "Gruppo")
+            text.y = 300
+            model.page?.images = [photo, other]; model.page?.texts = [text]
+            model.installNativeInk(PKDrawing(strokes: [ink(), ink()]))
+            model.chooseTool(.lasso)
+            host.synchronizePage()
+            let first = host.surface.convert(CGPoint(x: photo.x + 30, y: photo.y + 30), to: host)
+            let second = host.surface.convert(CGPoint(x: other.x + 30, y: other.y + 30), to: host)
+            model.selectedIDs = [photo.id, text.id]
+            XCTAssertNotNil(interaction.contextMenuInteraction(menu, configurationForMenuAtLocation: first))
+            XCTAssertEqual(model.selectedIDs, [photo.id, text.id])
+            model.selectionIncludesInk = true; model.selectedStrokeIndices = [1]
+            XCTAssertNotNil(interaction.contextMenuInteraction(menu, configurationForMenuAtLocation: first))
+            XCTAssertEqual(model.selectedIDs, [photo.id, text.id])
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [1])
+            model.selectedIDs = [photo.id]
+            XCTAssertNotNil(interaction.contextMenuInteraction(menu, configurationForMenuAtLocation: first))
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [1])
+            XCTAssertNotNil(interaction.contextMenuInteraction(menu, configurationForMenuAtLocation: second))
+            XCTAssertEqual(model.selectedIDs, [other.id])
+            XCTAssertFalse(model.selectionIncludesInk); XCTAssertNil(model.selectedStrokeIndices)
+        }
+    }
+
     @MainActor func testOpeningGuideOptionsNeverTogglesItOffAndKeepsBothSquaresIndependent() async throws {
         try await fixture { model, host in
             let guide = RulerGuideView(host: host, model: model); host.rulerGuide = guide

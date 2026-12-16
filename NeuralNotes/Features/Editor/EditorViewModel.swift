@@ -815,33 +815,6 @@ final class EditorViewModel {
         selectedObjectID = nil; drawingChanged()
     }
 
-    func duplicateSelectedObject() {
-        guard canEditActiveLayer, hasLease, !loading, !navigating, !hasActiveStroke else { return }
-        finishInkGesture(); endTextEdit()
-        if selectedIDs.count > 1 || selectionIncludesInk || selectedConnector != nil { if copySelection() { Task { await pasteSelection() } }; return }
-        let before = captureEdit()
-        guard let id = selectedObjectID else { return }
-        if let current = page, var text = current.texts.first(where: { $0.id == id }) {
-            text.id = UUID(); text.x += 20; text.y += 20
-            placePastedText(&text, on: current)
-            page?.texts.append(text); selectedObjectID = text.id
-        } else if var image = page?.images.first(where: { $0.id == id }) {
-            image.id = UUID(); image.x += 20; image.y += 20
-            page?.images.append(image); selectedObjectID = image.id
-        } else if var shape = page?.shapes?.first(where: { $0.id == id }) {
-            shape.id = UUID(); shape.x += 20; shape.y += 20
-            page?.shapes?.append(shape); selectedObjectID = shape.id
-        } else if var tape = page?.tapes?.first(where: { $0.id == id }) {
-            tape.id = UUID(); tape.x += 20; tape.y += 20
-            page?.tapes?.append(tape); selectedObjectID = tape.id
-        }
-        if let copied = selectedObjectID, copied != id {
-            if page?.aboveInkObjects?.contains(id) == true { page?.aboveInkObjects?.append(copied) }
-            if let order = page?.objectOrder { page?.objectOrder = order + [copied] }
-        }
-        recordEdit(before, label: "Duplica oggetto")
-        drawingChanged()
-    }
     func cancelGuidedInk(_ drawing: PKDrawing) {
         usingInkTool = false; editBeforeGesture = nil; strokeTime = nil; drawingShape = false
         inkGestureBaseline = nil

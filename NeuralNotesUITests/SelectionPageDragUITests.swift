@@ -47,7 +47,7 @@ final class SelectionPageDragUITests: XCTestCase {
         source.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.8,
             thenDragTo: destination.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
         page(2, in: app)
-        app.buttons["Seleziona tutto"].tap()
+        // The transferred selection is immediately editable on arrival.
         let handle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "shapeHandle-")).firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         tapReady(app.buttons["quickUndo"]); page(1, in: app)
