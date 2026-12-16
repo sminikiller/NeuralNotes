@@ -147,6 +147,22 @@ final class PDFStudyController: NSObject {
             }
         }
     }
+    /// Convert between native PDF units (bottom-left) and notebook points
+    /// (top-left). Use one transform in both directions. The rotation comes
+    /// from the PDF, while the fit and margins belong to this particular copy.
+    static func notebookTransform(for source: CGPDFPage, size: CGSize) -> CGAffineTransform? {
+        let crop = source.getBoxRect(.cropBox).intersection(source.getBoxRect(.mediaBox))
+        guard !crop.isEmpty, size.width > 0, size.height > 0 else { return nil }
+        let sideways = abs(source.rotationAngle) % 180 == 90
+        let natural = sideways ? CGSize(width: crop.height, height: crop.width) : crop.size
+        let rotation = source.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: natural),
+                                                  rotate: 0, preserveAspectRatio: true)
+        let scale = min(size.width / natural.width, size.height / natural.height)
+        let fit = CGAffineTransform(a: scale, b: 0, c: 0, d: -scale,
+                                    tx: (size.width - natural.width * scale) / 2,
+                                    ty: (size.height + natural.height * scale) / 2)
+        return rotation.concatenating(fit)
+    }
     private struct ReferencePage: Equatable {
         let id: UUID
         let size: CGSize
@@ -210,18 +226,31 @@ final class PDFStudyController: NSObject {
             markupPageVisits += 1
             guard let source = document.page(at: index) else { continue }
             var retained = 0
+            let inverse = next.flatMap { target in
+                source.pageRef.flatMap { Self.notebookTransform(for: $0, size: target.size)?.inverted() }
+            }
+            func bounds(_ markup: PDFMarkup, _ transform: CGAffineTransform) -> CGRect {
+                CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height).applying(transform)
+            }
             if let old, !old.marks.isEmpty {
                 if let next, next.size == old.size, next.marks.starts(with: old.marks) {
                     retained = old.marks.count
                 } else {
-                    for annotation in source.annotations where annotation.userName == annotationOwner { source.removeAnnotation(annotation) }
+                    let owned = source.annotations.filter { $0.userName == annotationOwner }
+                    if let next, let inverse, old.marks == next.marks, owned.count == next.marks.count {
+                        // Keep the existing PDFKit objects under a live text selection.
+                        // Removing and recreating them can leave stale hit rectangles.
+                        for (annotation, markup) in zip(owned, next.marks) {
+                            annotation.bounds = bounds(markup, inverse)
+                        }
+                        continue
+                    }
+                    for annotation in owned { source.removeAnnotation(annotation) }
                 }
             }
-            guard let next, next.marks.count > retained, let reference = source.pageRef else { continue }
-            let inverse = reference.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: next.size), rotate: 0, preserveAspectRatio: true)
-                .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: next.size.height)).inverted()
+            guard let next, let inverse, next.marks.count > retained else { continue }
             for markup in next.marks.dropFirst(retained) {
-                let box = CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height).applying(inverse)
+                let box = bounds(markup, inverse)
                 let annotation = PDFAnnotation(bounds: box, forType: markup.kind == .highlight ? .highlight : .underline, withProperties: nil)
                 annotation.userName = annotationOwner
                 if markup.wordHighlight == true {
@@ -393,8 +422,7 @@ final class PDFStudyController: NSObject {
             for source in line.pages {
                 let index = document.index(for: source)
                 guard let page = references[index], let reference = source.pageRef else { continue }
-                let transform = reference.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: page.size), rotate: 0, preserveAspectRatio: true)
-                    .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: page.size.height))
+                guard let transform = Self.notebookTransform(for: reference, size: page.size) else { continue }
                 let box = line.bounds(for: source).applying(transform)
                 guard !box.isEmpty, !box.isNull else { continue }
                 result.append((page.id, PDFMarkup(kind: kind, x: box.minX, y: box.minY, width: box.width, height: box.height, text: line.string ?? "")))
@@ -756,7 +784,7 @@ struct PDFStudyPanel: View {
                     Button("Adatta alla larghezza", systemImage: "arrow.left.and.right") { controller.view?.autoScales = true }
                     if externalURL?.pathExtension.lowercased() == "pptx" {
                         Toggle("Mostra gli elementi delle animazioni", isOn: Binding(
-                            get: { showAnimatedObjects }, set: changeAnimationMode
+                            get: { showAnimatedObjects }, set: { changeAnimationMode($0) }
                         ))
                     }
                     Button("Apri questa pagina nell’editor", systemImage: "arrow.left.to.line") { openCurrentPage() }.disabled(isExternal || selectedFile.isEmpty)

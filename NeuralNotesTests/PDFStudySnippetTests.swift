@@ -26,6 +26,13 @@ final class PDFStudySnippetTests: XCTestCase {
             let pdf = try XCTUnwrap(CGPDFDocument(url as CFURL)), reference = try XCTUnwrap(pdf.page(at: 1))
             let request = try XCTUnwrap(PDFSnippetRequest.make(url: url, index: 0, page: reference,
                 selection: CGRect(x: 50, y: 470, width: 100, height: 60)))
+            let target = CGSize(width: request.pageSize.width * 2 + 60, height: request.pageSize.height * 2)
+            let transform = try XCTUnwrap(PDFStudyController.notebookTransform(for: reference, size: target))
+            let fitted = CGRect(x: 50, y: 470, width: 100, height: 60).applying(transform)
+            XCTAssertEqual(fitted.minX, request.bounds.minX * 2 + 30, accuracy: 0.01)
+            XCTAssertEqual(fitted.minY, request.bounds.minY * 2, accuracy: 0.01)
+            XCTAssertEqual(fitted.width, request.bounds.width * 2, accuracy: 0.01)
+            XCTAssertEqual(fitted.height, request.bounds.height * 2, accuracy: 0.01)
             let data = try await PDFSnippetRenderer.shared.render(request)
             let image = try XCTUnwrap(UIImage(data: data)?.cgImage)
             XCTAssertEqual(image.width, Int(ceil(request.bounds.width * 2)))
@@ -320,7 +327,15 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(marks.first).0, copy.id)
         copy.width = 800; copy.height = 1200
         controller.syncMarkups([first, copy], revision: 2, activePageID: copy.id)
+        XCTAssertEqual(pdfPage.annotations.count, 1)
         XCTAssertEqual(try XCTUnwrap(pdfPage.annotations.first).bounds.width, 50, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(pdfPage.annotations.first).bounds.minX, 20, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(pdfPage.annotations.first).bounds.minY, 560, accuracy: 0.1)
+        let resized = controller.markups(kind: .underline, pages: [first, copy])
+        let firstMark = try XCTUnwrap(marks.first).1
+        let resizedMark = try XCTUnwrap(resized.first).1
+        XCTAssertEqual(resizedMark.width, firstMark.width * 2, accuracy: 0.1)
+        XCTAssertEqual(resizedMark.y, firstMark.y * 2, accuracy: 0.1)
         copy.layers?[1].isVisible = false
         controller.syncMarkups([first, copy], revision: 3, activePageID: copy.id)
         XCTAssertTrue(pdfPage.annotations.isEmpty)

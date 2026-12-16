@@ -35,7 +35,7 @@ final class PDFStudyUITests: XCTestCase {
         side.tap()
         wait(for: [XCTNSPredicateExpectation(predicate: atFour, object: counter)], timeout: 10)
         XCTAssertEqual(notebook.value as? String, original)
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "study-reader-page-four-notebook-independent"; shot.lifetime = .keepAlways; add(shot)
     }
 
@@ -58,7 +58,7 @@ final class PDFStudyUITests: XCTestCase {
         let undo = app.buttons["quickUndo"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)], timeout: 15)
         XCTAssertFalse(crop.isHittable, "The clipping tool must return to PDF navigation after one selection")
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "compact-sidebar-PDF-image-in-notebook"; shot.lifetime = .keepAlways; add(shot)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "compact-sidebar-PDF-image-in-notebook"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["closeStudyInspector"].tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: panel)], timeout: 10)
         XCTAssertTrue(app.buttons["selectionTransfer"].waitForExistence(timeout: 8))
@@ -67,7 +67,7 @@ final class PDFStudyUITests: XCTestCase {
         let redo = app.buttons["quickRedo"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: redo)], timeout: 8)
         redo.tap()
-        let restored = XCTAttachment(screenshot: app.screenshot()); restored.name = "PDF-snippet-restored-after-undo"; restored.lifetime = .keepAlways; add(restored)
+        let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); restored.name = "PDF-snippet-restored-after-undo"; restored.lifetime = .keepAlways; add(restored)
     }
     @MainActor func testSidebarPDFSearchStartsAtFirstResultAndClearsSelection() {
         let app = openEditor()
@@ -125,7 +125,7 @@ final class PDFStudyUITests: XCTestCase {
         query.typeText("\n")
         expectCounter("1/6")
         XCTAssertTrue(insert.waitForExistence(timeout: 5))
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "sidebar-PDF-search-first-of-six"
         shot.lifetime = .keepAlways
         add(shot)
@@ -147,6 +147,6 @@ final class PDFStudyUITests: XCTestCase {
         // flattens its HStack wrapper and extends the material into the safe area.
         XCTAssertLessThanOrEqual(bar.frame.height, 56)
         XCTAssertGreaterThanOrEqual(bar.frame.height, 44)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "page-preview-scrubber-after-release"; shot.lifetime = .keepAlways; add(shot)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "page-preview-scrubber-after-release"; shot.lifetime = .keepAlways; add(shot)
     }
 }
