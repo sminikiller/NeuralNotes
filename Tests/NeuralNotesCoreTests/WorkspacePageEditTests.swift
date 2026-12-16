@@ -16,6 +16,56 @@ final class WorkspacePageEditTests: XCTestCase {
         for page in pages { try await builder.append(page, drawing: ink, sourcePackage: writer.package) }
         return try await builder.finish()
     }
+    func testSidebarMarksValidateEveryPageBeforeCommitAndLeaveTheInkFilesAlone() async throws {
+        let (root, writer, before) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = "attachments/side.pdf"
+        try FileManager.default.createDirectory(at: writer.package.appendingPathComponent("attachments"), withIntermediateDirectories: true)
+        try Data("%PDF".utf8).write(to: writer.package.appendingPathComponent(file))
+        var a = before[0], b = before[1]
+        a.pdfFile = file; a.pdfIndex = 0; a.revision += 1
+        a = try await writer.save(a, drawing: Data([1]))
+        a.revision += 1
+        a = try await writer.save(a, drawing: Data([1, 2]))
+        b.pdfFile = file; b.pdfIndex = 1; b.revision += 1
+        b.layers = [PageLayer(id: b.id, name: "Base", isLocked: true)]
+        b = try await writer.save(b, drawing: Data([3]))
+        let groups = [a.id: [PDFMarkup(kind: .highlight, x: 10, y: 20, width: 60, height: 15, text: "prima")],
+                      b.id: [PDFMarkup(kind: .highlight, x: 20, y: 30, width: 60, height: 15, text: "seconda")]]
+        let stale = [a.id: a.revision, b.id: b.revision]
+        do {
+            _ = try await writer.applyStudyMarkups(groups, removing: false, expectedRevisions: stale)
+            XCTFail("Locked second page must reject the entire selection")
+        } catch PageLayerFailure.locked {}
+        b.layers?[0].isLocked = false
+        b = try await writer.saveLayerMetadata(b, expectedRevision: b.revision)
+        do {
+            _ = try await writer.applyStudyMarkups(groups, removing: false, expectedRevisions: stale)
+            XCTFail("Stale second page must reject the entire selection")
+        } catch WorkspaceFailure.staleRevision {}
+        let untouched = try await writer.pages()
+        XCTAssertEqual(untouched.map(\.revision), [a.revision, b.revision])
+        XCTAssertTrue(untouched.allSatisfy { $0.pdfMarkups == nil })
+        let marked = try await writer.applyStudyMarkups(groups, removing: false, expectedRevisions: [a.id: a.revision, b.id: b.revision])
+        XCTAssertEqual(marked.map(\.id), [a.id, b.id])
+        for page in marked { XCTAssertEqual(page.pdfMarkups, groups[page.id]) }
+        let revisions = Dictionary(uniqueKeysWithValues: marked.map { ($0.id, $0.revision) })
+        var wrong = groups
+        wrong[b.id]?[0].text = "cambiata"
+        do {
+            _ = try await writer.applyStudyMarkups(wrong, removing: true, expectedRevisions: revisions)
+            XCTFail("Undo must match the exact annotation on every page")
+        } catch WorkspaceFailure.staleRevision {}
+        _ = try await writer.applyStudyMarkups(groups, removing: true, expectedRevisions: revisions)
+        let restored = try await writer.pages()
+        XCTAssertEqual(restored.map(\.drawingFile), [a.drawingFile, b.drawingFile])
+        XCTAssertEqual(restored[0].previousDrawingFile, a.previousDrawingFile)
+        XCTAssertEqual(restored[0].texts, before[0].texts)
+        XCTAssertTrue(restored.allSatisfy { $0.pdfMarkups == nil })
+        let ink = try await writer.drawing(restored[0])
+        XCTAssertEqual(ink, Data([1, 2]))
+    }
+
     func testMoveToNewPageAndSingleUndoRedoKeepBothContentsAndActiveOrder() async throws {
         let (root, writer, before) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let oldOrder = before.map(\.id)

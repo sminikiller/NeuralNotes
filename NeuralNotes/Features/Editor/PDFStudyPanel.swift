@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 import NeuralNotesCore
 
 /// Local reading position. External documents remain in Files and retain their provider authorization.
-private struct StudyReadingPosition: Codable {
+struct StudyReadingPosition: Codable {
     let file: String
     let bookmark: Data?
     var index: Int
+    var showAnimatedObjects: Bool? = nil
     static func key(_ notebook: UUID) -> String { "NeuralNotes.studyPDF." + notebook.uuidString }
     static func read(_ notebook: UUID) -> Self? {
         guard let data = UserDefaults.standard.data(forKey: key(notebook)) else { return nil }
@@ -18,6 +19,48 @@ private struct StudyReadingPosition: Codable {
     }
     func save(_ notebook: UUID) {
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key(notebook)) }
+    }
+}
+
+/// Coalesce rapid page changes without losing the last position on close.
+@MainActor
+final class StudyPositionWriter {
+    private var notebook: UUID?
+    private var value: StudyReadingPosition?
+    private var pending: Task<Void, Never>?
+
+    func start(_ position: StudyReadingPosition, notebook: UUID) {
+        flush()
+        self.notebook = notebook
+        value = position
+        position.save(notebook)
+    }
+    func update(file: String, index: Int) {
+        guard value?.file == file, index >= 0, index != value?.index else { return }
+        value?.index = index
+        pending?.cancel()
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            self?.flush()
+        }
+    }
+    func flush() {
+        guard let pending, let notebook else { return }
+        pending.cancel(); self.pending = nil
+        value?.save(notebook)
+    }
+}
+
+/// A newly opened PDF has one owner. The worker finishes probing the file
+/// before handing it to the main actor and never touches it again.
+private struct PreparedStudyReference: @unchecked Sendable {
+    let bookmark: Data
+    let document: PDFDocument?
+    nonisolated static func read(_ url: URL, slides: Bool) throws -> PreparedStudyReference {
+        let document = slides ? nil : PDFDocument(url: url)
+        guard slides || (document?.isLocked == false && (document?.pageCount ?? 0) > 0) else { throw PDFImportFailure.unreadable }
+        let bookmark = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        return PreparedStudyReference(bookmark: bookmark, document: document)
     }
 }
 
@@ -53,9 +96,16 @@ final class PDFStudyController: NSObject {
     @ObservationIgnored var preparedExternal: (URL, PDFDocument)?
     @ObservationIgnored var didReadPage: ((String, Int) -> Void)?
     @ObservationIgnored private var installingDocument = false
+    @ObservationIgnored private var jumpOffset: CGFloat?
     @objc private func pageChanged(_ notification: Notification) { capturePosition() }
     func capturePosition() {
-        guard !installingDocument, let file, let view, let page = view.currentPage, let document = view.document else { return }
+        guard !installingDocument, let file, let view, (view as? ConceptPDFView)?.onReadyForNavigation == nil,
+              let page = view.currentPage, let document = view.document else { return }
+        // Several complete slides can fit at once. Preserve an explicit jump
+        // (including first/last) for as long as the reader has not moved.
+        if let jumpOffset, let scroll = StudySlideScrollPosition.scrollView(in: view),
+           abs(scroll.contentOffset.y - jumpOffset) < 0.5 { return }
+        jumpOffset = nil
         let index = document.index(for: page)
         if index >= 0 && index < document.pageCount {
             if currentIndex != index { currentIndex = index; didReadPage?(file, index) }
@@ -63,7 +113,27 @@ final class PDFStudyController: NSObject {
     }
     func go(to index: Int) {
         guard index >= 0, index < pageCount, let view, let page = view.document?.page(at: index) else { return }
-        view.go(to: page); capturePosition()
+        (view as? ConceptPDFView)?.onReadyForNavigation = nil
+        jumpOffset = nil
+        // A short slide can already be partially visible. Centre it rather
+        // than relying on PDFKit to reveal just the nearest edge.
+        if let reader = view as? ConceptPDFView, let scroll = StudySlideScrollPosition.scrollView(in: reader),
+           !scroll.bounds.isEmpty, scroll.contentSize.height > scroll.bounds.height {
+            let frame = reader.convert(page.bounds(for: reader.displayBox), from: page)
+            let top = -scroll.adjustedContentInset.top
+            let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            let dy = frame.minY - reader.bounds.minY - max(0, reader.bounds.height - frame.height) / 2
+            let offset = min(bottom, max(top, scroll.contentOffset.y + dy))
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+            jumpOffset = scroll.contentOffset.y
+            if currentIndex != index, let file {
+                currentIndex = index
+                didReadPage?(file, index)
+            }
+        } else {
+            view.go(to: page)
+        }
+        capturePosition()
     }
     func attach(_ view: PDFView) {
         guard self.view !== view || observer == nil else { return }
@@ -77,38 +147,97 @@ final class PDFStudyController: NSObject {
             }
         }
     }
-    func syncMarkups(_ pages: [PageSnapshot]) {
+    private struct ReferencePage: Equatable {
+        let id: UUID
+        let size: CGSize
+        let marks: [PDFMarkup]
+
+        init(_ page: PageSnapshot) {
+            id = page.id
+            size = CGSize(width: page.width, height: page.height)
+            let all = page.pdfMarkups ?? []
+            guard !all.isEmpty, let layers = page.layers else { marks = all; return }
+            // PDFKit annotations don't know about notebook layers. Project only
+            // visible marks, including the opacity of groups retained by a merge.
+            var owners: [UUID: Double] = [:], groups: [UUID: Double] = [:]
+            func collect(_ node: LayerComposition, opacity: Double) {
+                let factor = opacity * node.opacity
+                for id in node.markups ?? [] { groups[id] = factor }
+                for child in node.children ?? [] { collect(child, opacity: factor) }
+            }
+            for layer in layers where layer.isVisible {
+                owners[layer.id] = layer.opacity ?? 1
+                if let group = layer.composition { collect(group, opacity: 1) }
+            }
+            marks = all.compactMap { mark in
+                let opacity = (owners[mark.layerID ?? page.id] ?? 0) * (groups[mark.id] ?? 1)
+                guard opacity > 0 else { return nil }
+                if opacity == 1 { return mark }
+                var projected = mark
+                projected.opacity = opacity * (mark.opacity ?? (mark.wordHighlight == true ? 0.25 : 1))
+                return projected
+            }
+        }
+    }
+
+    @ObservationIgnored private var references: [Int: ReferencePage] = [:]
+    @ObservationIgnored private var indexedRevision: UInt64?
+    @ObservationIgnored private var indexedActiveID: UUID?
+    @ObservationIgnored private(set) var referenceIndexBuilds = 0
+
+    func referencePageID(at index: Int) -> UUID? { references[index]?.id }
+
+    func syncMarkups(_ pages: [PageSnapshot], revision: UInt64? = nil, activePageID: UUID? = nil) {
         guard let document = view?.document, let file else { return }
-        let references = pages.filter { $0.pdfFile == file && !($0.pdfMarkups ?? []).isEmpty }
-        let current = Dictionary(references.compactMap { page -> (Int, [PDFMarkup])? in
-            guard let index = page.pdfIndex else { return nil }; return (index, page.pdfMarkups ?? [])
-        }, uniquingKeysWith: { _, last in last })
-        guard current != appliedMarkups else { return }
-        let indices = Set(current.keys).union(appliedMarkups.keys)
-        let previous = appliedMarkups; appliedMarkups = current
-        for index in indices where current[index] != previous[index] {
+        // SwiftUI updates for the toolbar, search and scrolling do not change
+        // notebook metadata. Never scan the notebook again for those updates.
+        if let revision, revision == indexedRevision, activePageID == indexedActiveID { return }
+        referenceIndexBuilds += 1
+        indexedRevision = revision; indexedActiveID = activePageID
+        let previous = references
+        var current: [Int: ReferencePage] = [:]
+        for page in pages where page.pdfFile == file {
+            guard let index = page.pdfIndex, index >= 0, index < pageCount else { continue }
+            // A duplicated sheet shares the source PDF index. Prefer the
+            // active copy, otherwise the first copy in notebook order.
+            if current[index] == nil || page.id == activePageID { current[index] = ReferencePage(page) }
+        }
+        references = current
+        let indices = Set(current.keys).union(previous.keys)
+        for index in indices {
+            let old = previous[index], next = current[index]
+            guard old?.marks.isEmpty == false || next?.marks.isEmpty == false, old != next else { continue }
             markupPageVisits += 1
             guard let source = document.page(at: index) else { continue }
-            for annotation in source.annotations where annotation.userName == annotationOwner { source.removeAnnotation(annotation) }
-            guard let reference = source.pageRef,
-                  let page = pages.first(where: { $0.pdfFile == file && $0.pdfIndex == index }) else { continue }
-            let inverse = reference.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: page.width, height: page.height), rotate: 0, preserveAspectRatio: true)
-                .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: page.height)).inverted()
-            for markup in page.pdfMarkups ?? [] {
+            var retained = 0
+            if let old, !old.marks.isEmpty {
+                if let next, next.size == old.size, next.marks.starts(with: old.marks) {
+                    retained = old.marks.count
+                } else {
+                    for annotation in source.annotations where annotation.userName == annotationOwner { source.removeAnnotation(annotation) }
+                }
+            }
+            guard let next, next.marks.count > retained, let reference = source.pageRef else { continue }
+            let inverse = reference.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: next.size), rotate: 0, preserveAspectRatio: true)
+                .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: next.size.height)).inverted()
+            for markup in next.marks.dropFirst(retained) {
                 let box = CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height).applying(inverse)
                 let annotation = PDFAnnotation(bounds: box, forType: markup.kind == .highlight ? .highlight : .underline, withProperties: nil)
                 annotation.userName = annotationOwner
                 if markup.wordHighlight == true {
                     let color = markup.color ?? .yellow
                     annotation.color = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: markup.opacity ?? 0.25)
-                } else { annotation.color = markup.kind == .highlight ? .systemYellow : .systemRed }
+                } else {
+                    let color: UIColor = markup.kind == .highlight ? .systemYellow : .systemRed
+                    annotation.color = color.withAlphaComponent(markup.opacity ?? 1)
+                }
                 source.addAnnotation(annotation)
             }
         }
     }
-    @ObservationIgnored private var appliedMarkups: [Int: [PDFMarkup]] = [:]
     func detach() {
         capturePosition()
+        (view as? ConceptPDFView)?.onReadyForNavigation = nil
         NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: view)
         if let observer { NotificationCenter.default.removeObserver(observer) }; observer = nil
         stopSearch()
@@ -227,7 +356,8 @@ final class PDFStudyController: NSObject {
         installingDocument = true
         defer { installingDocument = false; capturePosition() }
         stopSearch()
-        self.file = file; appliedMarkups = [:]
+        jumpOffset = nil
+        self.file = file; references = [:]; indexedRevision = nil; indexedActiveID = nil
         if let preparedExternal, external == preparedExternal.0 { view.document = preparedExternal.1 }
         else { view.document = PDFDocument(url: external ?? package.appendingPathComponent(file)) }
         pageCount = view.document?.pageCount ?? 0
@@ -241,18 +371,30 @@ final class PDFStudyController: NSObject {
             for i in 0..<node.numberOfChildren { if let child = node.child(at: i) { visit(child, level: level + 1) } }
         }
         if let root = view.document?.outlineRoot { visit(root, level: -1) }
-        if let page = view.document?.page(at: min(max(0, index), max(0, (view.document?.pageCount ?? 1) - 1))) { view.go(to: page) }
+        if let reader = view as? ConceptPDFView, reader.bounds.isEmpty, currentIndex > 0 {
+            // SwiftUI creates PDFView before assigning its first usable size.
+            // Ignore PDFKit's temporary page-one notification until layout.
+            let destination = currentIndex
+            reader.onReadyForNavigation = { [weak self, weak reader] in
+                guard let self, let reader, self.view === reader else { return }
+                self.go(to: destination)
+            }
+            reader.setNeedsLayout()
+        } else if currentIndex > 0 {
+            go(to: currentIndex)
+        }
         scheduleSearch()
     }
     func markups(kind: PDFMarkupKind, pages: [PageSnapshot]) -> [(UUID, PDFMarkup)] {
-        guard let view, let selection = view.currentSelection, let document = view.document, let file else { return [] }
+        guard let view, let selection = view.currentSelection, let document = view.document else { return [] }
+        if references.isEmpty { syncMarkups(pages) }
         var result: [(UUID, PDFMarkup)] = []
         for line in selection.selectionsByLine() {
             for source in line.pages {
                 let index = document.index(for: source)
-                guard let page = pages.first(where: { $0.pdfFile == file && $0.pdfIndex == index }), let reference = source.pageRef else { continue }
-                let transform = reference.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: page.width, height: page.height), rotate: 0, preserveAspectRatio: true)
-                    .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: page.height))
+                guard let page = references[index], let reference = source.pageRef else { continue }
+                let transform = reference.getDrawingTransform(.cropBox, rect: CGRect(origin: .zero, size: page.size), rotate: 0, preserveAspectRatio: true)
+                    .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: page.size.height))
                 let box = line.bounds(for: source).applying(transform)
                 guard !box.isEmpty, !box.isNull else { continue }
                 result.append((page.id, PDFMarkup(kind: kind, x: box.minX, y: box.minY, width: box.width, height: box.height, text: line.string ?? "")))
@@ -270,6 +412,8 @@ private struct StudyPDFView: UIViewRepresentable {
     let package: URL
     let index: Int
     let pages: [PageSnapshot]
+    let revision: UInt64
+    let activePageID: UUID?
     var external: URL?
     var presentation = false
     var conceptMode: Bool
@@ -284,15 +428,23 @@ private struct StudyPDFView: UIViewRepresentable {
             view.displaysPageBreaks = true
             view.pageBreakMargins = UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
         }
-        view.conceptMode = conceptMode; view.onConcept = onConcept
-        view.snippetMode = clipping; view.snippetURL = external ?? package.appendingPathComponent(file); view.onSnippet = onSnippet
-        view.accessibilityIdentifier = "studyPDFView"; controller.attach(view); controller.load(file: file, package: package, index: index, external: external); controller.syncMarkups(pages)
+        view.accessibilityIdentifier = "studyPDFView"
+        configure(view)
         return view
     }
     func updateUIView(_ view: ConceptPDFView, context: Context) {
-        view.conceptMode = conceptMode; view.onConcept = onConcept
-        view.snippetMode = clipping; view.snippetURL = external ?? package.appendingPathComponent(file); view.onSnippet = onSnippet
-        controller.attach(view); controller.load(file: file, package: package, index: index, external: external); controller.syncMarkups(pages)
+        configure(view)
+    }
+    private func configure(_ view: ConceptPDFView) {
+        if view.conceptMode != conceptMode { view.conceptMode = conceptMode }
+        if view.snippetMode != clipping { view.snippetMode = clipping }
+        view.onConcept = onConcept; view.onSnippet = onSnippet
+        view.snippetURL = external ?? package.appendingPathComponent(file)
+        controller.attach(view)
+        controller.load(file: file, package: package, index: index, external: external)
+        if external == nil {
+            controller.syncMarkups(pages, revision: revision, activePageID: activePageID)
+        }
     }
 }
 
@@ -303,16 +455,16 @@ final class StudySlideScrollPosition {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var sampleScheduled = false
 
-    func bind(to view: PDFView) {
+    static func scrollView(in view: PDFView) -> UIScrollView? {
         var ancestor = view.documentView?.superview
         while let candidate = ancestor, candidate !== view {
-            if let scrollView = candidate as? UIScrollView {
-                updateScrollView(scrollView)
-                return
-            }
+            if let scrollView = candidate as? UIScrollView { return scrollView }
             ancestor = candidate.superview
         }
-        updateScrollView(nil)
+        return nil
+    }
+    func bind(to view: PDFView) {
+        updateScrollView(Self.scrollView(in: view))
     }
 
     private func updateScrollView(_ scrollView: UIScrollView?) {
@@ -431,6 +583,58 @@ private struct StudySlideScrubber: View {
     }
 }
 
+/// Keep scroll updates local to the counter and the slide thumb.
+@MainActor
+private struct StudyPageCounter: View {
+    let controller: PDFStudyController
+    let slides: Bool
+    @State private var showing = false
+    @State private var field = ""
+    private var page: Int { controller.currentIndex + 1 }
+    private var count: Int { controller.pageCount }
+    private var destination: Int? {
+        guard let value = Int(field), value > 0, value <= count else { return nil }
+        return value - 1
+    }
+    private func jump() {
+        guard let destination else { return }
+        showing = false
+        controller.go(to: destination)
+    }
+    var body: some View {
+        Button {
+            field = ""; showing = true
+        } label: {
+            Text("\(page)/\(count)").font(.caption.monospacedDigit().weight(.medium))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .background(.secondary.opacity(0.12), in: Capsule())
+                .frame(minWidth: 44, maxWidth: 78, minHeight: 44).contentShape(Rectangle())
+        }
+        .disabled(count == 0)
+        .accessibilityLabel(slides ? "Vai alla slide" : "Vai alla pagina")
+        .accessibilityValue("\(page) di \(count)").accessibilityIdentifier("studyPageCounter")
+        .popover(isPresented: $showing) {
+            VStack(spacing: 10) {
+                Text(slides ? "Slide \(page) di \(count)" : "Pagina \(page) di \(count)").font(.headline)
+                HStack(spacing: 6) {
+                    Button { controller.go(to: page - 2) } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.disabled(page <= 1).accessibilityLabel(slides ? "Slide precedente" : "Pagina precedente")
+                    TextField("1–\(count)", text: $field).keyboardType(.numberPad)
+                        .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("studyPageNumber").onSubmit { jump() }
+                    Button { controller.go(to: page) } label: {
+                        Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.disabled(page >= count).accessibilityLabel(slides ? "Slide successiva" : "Pagina successiva")
+                }
+                Button("Vai", action: jump).buttonStyle(.borderedProminent)
+                    .disabled(destination == nil).accessibilityIdentifier("studyPageJump")
+            }.padding().frame(width: 244).foregroundStyle(.primary).presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
 @MainActor
 struct PDFStudyPanel: View {
     @Bindable var model: EditorViewModel
@@ -443,8 +647,14 @@ struct PDFStudyPanel: View {
     @State private var externalURL: URL?
     @State private var slidePDF: URL?
     @State private var slideFallback = false
+    @State private var referenceID = UUID()
+    @State private var needsSlideRender = false
+    @State private var positionWriter = StudyPositionWriter()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showAnimatedObjects = false
     @State private var scoped = false
+    @State private var opening: UUID?
+    @State private var currentBookmark: Data?
     @State private var conceptMode = false
     @State private var clipping = false
     @State private var searching = false
@@ -457,19 +667,12 @@ struct PDFStudyPanel: View {
         ["ppt", "pptx"].contains(url.pathExtension.lowercased())
     }
     private var isExternal: Bool { externalURL?.absoluteString == selectedFile }
-    private var files: [String] { Array(Set(model.pages.compactMap(\.pdfFile))).sorted() }
+    private var files: [String] { model.studyPDFFiles }
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if clipping || conceptMode || inserting { toolHeader } else { header }
             Divider()
             if searching { searchControls }
-            if clipping || conceptMode {
-                HStack {
-                    Text(clipping ? "Trascina un rettangolo sul PDF: verrà inserito come immagine nel foglio." : "Cerchia o sottolinea con Pencil per scegliere un termine.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Annulla") { clipping = false; conceptMode = false }
-                }.padding(8)
-            }
             documentView.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .trailing) {
                     if showingSlides, slidePDF != nil, !clipping, !conceptMode,
@@ -478,22 +681,50 @@ struct PDFStudyPanel: View {
                             .id(slidePDF)
                     }
                 }
-            if controller.hasSelection { selectionCommands }
-            if inserting { ProgressView("Inserimento ritaglio…").font(.caption).padding(6) }
+                .overlay {
+                    if opening != nil {
+                        ProgressView("Apro il documento…").padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).allowsHitTesting(false)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if controller.hasSelection && !clipping && !conceptMode && !inserting {
+                        selectionCommands
+                    }
+                }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pdfStudyPanel")
         .onAppear { restorePosition() }
         .onChange(of: query, initial: true) { _, value in controller.search(value) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf] + Self.presentationTypes) { result in
-            do { try openReference(result.get()); clipping = false } catch CocoaError.userCancelled { } catch { self.error = error.localizedDescription }
+            do { openReference(try result.get()) } catch CocoaError.userCancelled { } catch { self.error = error.localizedDescription }
         }
         .sheet(item: $research) { item in PDFResearchSheet(model: model, term: item.text) }
-        .alert("PDF", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert(showingSlides ? "PowerPoint" : "PDF", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
-        .onDisappear { controller.detach(); releaseReference() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { controller.capturePosition(); positionWriter.flush() }
+        }
+        .onDisappear { opening = nil; releaseReference() }
     }
+    private var toolHeader: some View {
+        HStack(spacing: 8) {
+            if inserting {
+                ProgressView().controlSize(.small)
+                Text("Inserisco il ritaglio…")
+            } else {
+                Image(systemName: clipping ? "crop" : "sparkle.magnifyingglass")
+                Text(clipping ? (showingSlides ? "Trascina sulla slide" : "Trascina sul PDF") : "Cerchia con Pencil")
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Button("Annulla") { clipping = false; conceptMode = false }
+                    .frame(minHeight: 44).accessibilityIdentifier("studyCancelTool")
+            }
+        }.font(.subheadline).padding(.horizontal, 12).frame(height: 44)
+    }
+
     private var header: some View {
         HStack(spacing: 2) {
             Menu {
@@ -506,42 +737,33 @@ struct PDFStudyPanel: View {
                     Image(systemName: "doc.richtext")
                     Text(externalURL?.lastPathComponent ?? (selectedFile.isEmpty ? "Apri documento" : URL(fileURLWithPath: selectedFile).lastPathComponent)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption2)
-                }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                }.font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }.accessibilityIdentifier("studyPDFSource")
-            if !showingSlides || slidePDF != nil {
-            Button { searching.toggle(); if !searching { query = "" } } label: { Image(systemName: "magnifyingglass").frame(width: 38, height: 44) }
-                .accessibilityLabel(searching ? "Chiudi ricerca" : (showingSlides ? "Cerca nelle slide" : "Cerca nel PDF"))
-                .accessibilityIdentifier("studyPDFSearch")
-            Button { clipping.toggle(); conceptMode = false } label: { Image(systemName: "crop").frame(width: 38, height: 44).background(clipping ? Brand.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8)) }
-                .accessibilityLabel("Ritaglia PDF negli appunti").accessibilityIdentifier("studyPDFClip")
-                .disabled(selectedFile.isEmpty || inserting || !model.canEditActiveLayer)
-            Menu {
-                Toggle("Seleziona con la Lente", isOn: $conceptMode).onChange(of: conceptMode) { _, active in if active { clipping = false } }
-                Menu("Indice", systemImage: "list.bullet.indent") {
-                    ForEach(controller.outline) { item in Button(item.label) { controller.view?.go(to: item.destination) } }
-                }.disabled(controller.outline.isEmpty)
-                Button("Adatta alla larghezza", systemImage: "arrow.left.and.right") { controller.view?.autoScales = true }
-                if externalURL?.pathExtension.lowercased() == "pptx" {
-                    if controller.pageCount > 0 {
-                        Text("Slide \(controller.currentIndex + 1) di \(controller.pageCount)")
-                        Button("Slide precedente", systemImage: "chevron.up") { controller.go(to: controller.currentIndex - 1) }
-                            .disabled(controller.currentIndex == 0)
-                        Button("Slide successiva", systemImage: "chevron.down") { controller.go(to: controller.currentIndex + 1) }
-                            .disabled(controller.currentIndex + 1 == controller.pageCount)
+            if !selectedFile.isEmpty && (!showingSlides || slidePDF != nil) {
+                StudyPageCounter(controller: controller, slides: showingSlides)
+                Button { searching.toggle(); if !searching { query = "" } } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel(searching ? "Chiudi ricerca" : (showingSlides ? "Cerca nelle slide" : "Cerca nel PDF"))
+                    .accessibilityIdentifier("studyPDFSearch")
+                Button { clipping.toggle(); conceptMode = false } label: { Image(systemName: "crop").frame(width: 44, height: 44).contentShape(Rectangle()).background(clipping ? Brand.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8)) }
+                    .accessibilityLabel(showingSlides ? "Ritaglia slide negli appunti" : "Ritaglia PDF negli appunti").accessibilityIdentifier("studyPDFClip")
+                    .disabled(selectedFile.isEmpty || inserting || !model.canEditActiveLayer)
+                Menu {
+                    Button("Seleziona con la Lente", systemImage: "sparkle.magnifyingglass") { clipping = false; conceptMode = true }
+                    Menu("Indice", systemImage: "list.bullet.indent") {
+                        ForEach(controller.outline) { item in Button(item.label) { controller.view?.go(to: item.destination) } }
+                    }.disabled(controller.outline.isEmpty)
+                    Button("Adatta alla larghezza", systemImage: "arrow.left.and.right") { controller.view?.autoScales = true }
+                    if externalURL?.pathExtension.lowercased() == "pptx" {
+                        Toggle("Mostra gli elementi delle animazioni", isOn: Binding(
+                            get: { showAnimatedObjects }, set: changeAnimationMode
+                        ))
                     }
-                    Toggle("Mostra gli elementi delle animazioni", isOn: $showAnimatedObjects)
-                        .onChange(of: showAnimatedObjects) { _, _ in
-                            guard let url = externalURL else { return }
-                            controller.capturePosition()
-                            do { try openReference(url, index: controller.currentIndex) }
-                            catch { self.error = error.localizedDescription }
-                        }
-                }
-                Button("Apri questa pagina nell’editor", systemImage: "arrow.left.to.line") { openCurrentPage() }.disabled(isExternal || selectedFile.isEmpty)
-            } label: { Image(systemName: "ellipsis.circle").frame(width: 38, height: 44) }
-                .accessibilityLabel("Azioni PDF")
+                    Button("Apri questa pagina nell’editor", systemImage: "arrow.left.to.line") { openCurrentPage() }.disabled(isExternal || selectedFile.isEmpty)
+                } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel(showingSlides ? "Azioni slide" : "Azioni PDF")
             }
-            Button { controller.capturePosition(); close() } label: { Image(systemName: "xmark").frame(width: 38, height: 44) }
+            Button { controller.capturePosition(); close() } label: { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Chiudi pannello").accessibilityIdentifier("closeStudyInspector")
         }.buttonStyle(.plain).foregroundStyle(Brand.accent).padding(.horizontal, 8)
     }
@@ -561,7 +783,10 @@ struct PDFStudyPanel: View {
                 }
                 Button("Cerca sul web", systemImage: "globe") { lookup(controller.view?.currentSelection?.string ?? "") }
             }
-        }.font(.caption).buttonStyle(.bordered).padding(8).background(.bar)
+            Button { controller.view?.currentSelection = nil; controller.hasSelection = false } label: {
+                Image(systemName: "xmark").frame(width: 32, height: 32)
+            }.accessibilityLabel("Deseleziona testo")
+        }.font(.caption).buttonStyle(.bordered).padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).padding(6)
     }
     private var searchControls: some View {
         let count = controller.matches.count
@@ -592,9 +817,11 @@ struct PDFStudyPanel: View {
         if showingSlides, slidePDF == nil, let externalURL {
             if slideFallback {
                 PresentationReader(url: externalURL).id(externalURL)
-            } else {
-                SlideDocumentRenderer(source: externalURL, showAnimatedObjects: showAnimatedObjects) { result in
-                    guard self.externalURL == externalURL else { return }
+            } else if needsSlideRender {
+                let identity = referenceID
+                let mode = showAnimatedObjects
+                SlideDocumentRenderer(source: externalURL, showAnimatedObjects: mode) { result in
+                    guard identity == referenceID, self.externalURL == externalURL, mode == showAnimatedObjects else { return }
                     switch result {
                     case .success(let file): slidePDF = file
                     case .failure(let reason):
@@ -603,14 +830,24 @@ struct PDFStudyPanel: View {
                     }
                 }.opacity(0.01).accessibilityHidden(true)
                     .overlay { ProgressView("Preparo le slide…").controlSize(.small) }
-                    .id(externalURL.absoluteString + String(showAnimatedObjects))
+                    .id(identity)
+            } else {
+                let identity = referenceID
+                let mode = showAnimatedObjects
+                ProgressView("Apro le slide…").task(id: identity) {
+                    let cached = await SlideDocumentRenderer.validCachedFile(for: externalURL, showAnimatedObjects: mode)
+                    guard !Task.isCancelled, identity == referenceID, self.externalURL == externalURL, mode == showAnimatedObjects else { return }
+                    if let cached { slidePDF = cached } else { needsSlideRender = true }
+                }
             }
         } else if !selectedFile.isEmpty {
             StudyPDFView(controller: controller, file: selectedFile, package: model.workspace.package,
-                index: initialIndex, pages: model.pages, external: slidePDF ?? (isExternal ? externalURL : nil), presentation: showingSlides,
+                index: initialIndex, pages: isExternal ? [] : model.pages,
+                revision: isExternal ? 0 : model.studyPagesRevision, activePageID: isExternal ? nil : model.page?.id,
+                external: slidePDF ?? (isExternal ? externalURL : nil), presentation: showingSlides,
                 conceptMode: conceptMode, clipping: clipping, onSnippet: insertSnippet,
                 onConcept: { text in conceptMode = false; model.lensAsk(text: text, fromSidePDF: true) })
-                .id(slidePDF?.absoluteString ?? selectedFile)
+                .id(referenceID)
         } else {
             ContentUnavailableView {
                 Label("Documento di riferimento", systemImage: "doc")
@@ -618,17 +855,24 @@ struct PDFStudyPanel: View {
         }
     }
     private func openCurrentPage() {
-        guard let view = controller.view, let source = view.currentPage, let document = view.document,
-              let page = model.pages.first(where: { $0.pdfFile == selectedFile && $0.pdfIndex == document.index(for: source) }) else { return }
+        controller.capturePosition()
+        guard let id = controller.referencePageID(at: controller.currentIndex),
+              let page = model.pages.first(where: { $0.id == id && $0.pdfFile == selectedFile }) else { return }
         Task { await model.select(page) }
     }
     private func insertSnippet(_ request: PDFSnippetRequest) {
         clipping = false
         guard !inserting else { return }
+        let destination = model.page?.id, owner = model.drawingLayerID
         inserting = true
         Task {
             defer { inserting = false }
-            do { try await model.insertPDFSnippet(request) }
+            do {
+                guard model.page?.id == destination, model.drawingLayerID == owner else { throw CocoaError(.userCancelled) }
+                try await model.insertPDFSnippet(request)
+            } catch CocoaError.userCancelled {
+                self.error = "Il foglio o il livello non è più disponibile per l’inserimento. Riprova il ritaglio quando hai finito di scrivere."
+            } catch is CancellationError { }
             catch { self.error = error.localizedDescription }
         }
     }
@@ -638,11 +882,12 @@ struct PDFStudyPanel: View {
         let pdfIndex = document.index(for: source)
         guard pdfIndex != NSNotFound else { return }
         let name = isExternal ? externalURL?.lastPathComponent ?? "PDF" : "PDF"
-        var element = TextElement(text: "«\(text.prefix(12000))»\n↗ Fonte: \(name) · pagina \(pdfIndex + 1)")
-        if !isExternal, let page = model.pages.first(where: { $0.pdfFile == selectedFile && $0.pdfIndex == pdfIndex }) {
-            element.pageLink = PageLinkTarget(documentID: model.workspace.documentID, pageID: page.id)
+        let unit = showingSlides ? "slide" : "pagina"
+        var element = TextElement(text: "«\(text.prefix(12000))»\n↗ Fonte: \(name) · \(unit) \(pdfIndex + 1)")
+        if !isExternal, let pageID = controller.referencePageID(at: pdfIndex) {
+            element.pageLink = PageLinkTarget(documentID: model.workspace.documentID, pageID: pageID)
         }
-        model.mutatePage("Inserisci estratto PDF") { $0.texts.append(element) }
+        if !model.insertPDFExcerpt(element) { error = "Termina la modifica in corso e scegli un livello modificabile per inserire l’estratto." }
     }
     private func lookup(_ text: String) {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -650,14 +895,11 @@ struct PDFStudyPanel: View {
         research = PDFResearchTerm(text: String(term.prefix(120))); error = nil
     }
     private func remember(_ file: String, bookmark: Data?, index: Int) {
-        let notebook = model.workspace.documentID
-        var position = StudyReadingPosition(file: file, bookmark: bookmark, index: index)
-        position.save(notebook)
-        controller.didReadPage = { source, current in
-            guard source == file, current != position.index else { return }
-            position.index = current
-            position.save(notebook)
-        }
+        let position = StudyReadingPosition(file: file, bookmark: bookmark, index: index,
+                                            showAnimatedObjects: showingSlides ? showAnimatedObjects : nil)
+        positionWriter.start(position, notebook: model.workspace.documentID)
+        controller.didReadPage = { [positionWriter] file, page in positionWriter.update(file: file, index: page) }
+        currentBookmark = bookmark
         initialIndex = index
         selectedFile = file
     }
@@ -667,8 +909,8 @@ struct PDFStudyPanel: View {
                 do {
                     var stale = false
                     let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)
-                    try openReference(url, index: saved.index)
-                } catch { self.error = "Il PDF precedente non è accessibile. Puoi riaprirlo da File." }
+                    openReference(url, index: saved.index, animatedObjects: saved.showAnimatedObjects ?? false)
+                } catch { self.error = "Il documento precedente non è accessibile. Puoi riaprirlo da File." }
                 return
             }
             if files.contains(saved.file) { remember(saved.file, bookmark: nil, index: saved.index); return }
@@ -676,62 +918,132 @@ struct PDFStudyPanel: View {
         if let file = model.page?.pdfFile ?? files.first { chooseInternal(file) }
     }
     private func chooseInternal(_ file: String) {
+        opening = nil
         guard selectedFile != file else { return }
         releaseReference()
         remember(file, bookmark: nil, index: file == model.page?.pdfFile ? model.page?.pdfIndex ?? 0 : 0)
     }
-    private func openReference(_ url: URL, index: Int = 0) throws {
-        let access = url.startAccessingSecurityScopedResource()
-        let slides = Self.isPresentation(url)
-        let document = slides ? nil : PDFDocument(url: url)
-        guard slides ? QLPreviewController.canPreview(url as NSURL) : (document?.isLocked == false && (document?.pageCount ?? 0) > 0) else {
-            if access { url.stopAccessingSecurityScopedResource() }; throw PDFImportFailure.unreadable
-        }
-        let bookmark: Data
-        do { bookmark = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) }
-        catch { if access { url.stopAccessingSecurityScopedResource() }; throw error }
-        releaseReference(); externalURL = url; scoped = access
-        if let document { controller.preparedExternal = (url, document) }
-        if slides {
-            if let cached = SlideDocumentRenderer.cachedFile(for: url, showAnimatedObjects: showAnimatedObjects), FileManager.default.fileExists(atPath: cached.path),
-               let pdf = PDFDocument(url: cached), pdf.pageCount > 0 {
-                slidePDF = cached; controller.preparedExternal = (cached, pdf)
+    private func openReference(_ url: URL, index: Int = 0, animatedObjects: Bool = false) {
+        let ticket = UUID(), slides = Self.isPresentation(url)
+        opening = ticket
+        Task { @MainActor in
+            var access = url.startAccessingSecurityScopedResource()
+            defer {
+                if access { url.stopAccessingSecurityScopedResource() }
+                if opening == ticket { opening = nil }
             }
-            controller.detach(); controller.view = nil; controller.hasSelection = false
-            clipping = false; searching = false; conceptMode = false; query = ""
+            do {
+                if slides && url.pathExtension.lowercased() != "pptx" && !QLPreviewController.canPreview(url as NSURL) {
+                    throw PDFImportFailure.unreadable
+                }
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    try PreparedStudyReference.read(url, slides: slides)
+                }.value
+                guard opening == ticket, !Task.isCancelled else { return }
+                releaseReference()
+                externalURL = url; scoped = access; access = false
+                showAnimatedObjects = slides && animatedObjects
+                if let document = prepared.document { controller.preparedExternal = (url, document) }
+                if slides && url.pathExtension.lowercased() == "ppt" { slideFallback = true }
+                remember(url.absoluteString, bookmark: prepared.bookmark, index: index)
+                error = nil
+            } catch {
+                if opening == ticket { self.error = error.localizedDescription }
+            }
         }
-        remember(url.absoluteString, bookmark: bookmark, index: index); error = nil
+    }
+    private func changeAnimationMode(_ enabled: Bool) {
+        guard let url = externalURL, showingSlides, enabled != showAnimatedObjects else { return }
+        controller.capturePosition()
+        let index = controller.currentIndex
+        resetReader()
+        showAnimatedObjects = enabled
+        remember(url.absoluteString, bookmark: currentBookmark, index: index)
+    }
+    private func resetReader() {
+        controller.detach()
+        positionWriter.flush()
+        controller.didReadPage = nil; controller.view = nil; controller.hasSelection = false
+        controller.preparedExternal = nil
+        controller.search("")
+        referenceID = UUID()
+        clipping = false; searching = false; conceptMode = false; query = ""
+        slidePDF = nil; slideFallback = false; needsSlideRender = false
     }
     private func releaseReference() {
+        resetReader()
         if scoped { externalURL?.stopAccessingSecurityScopedResource() }
-        slidePDF = nil; slideFallback = false
-        scoped = false; externalURL = nil; controller.preparedExternal = nil
+        scoped = false; externalURL = nil; currentBookmark = nil; selectedFile = ""
     }
     private func mark(_ kind: PDFMarkupKind) {
+        guard let selection = controller.view?.currentSelection else { return }
         let marks = controller.markups(kind: kind, pages: model.pages)
-        Task { await model.addPDFMarkups(marks) }
+        guard !marks.isEmpty else { error = "La selezione non corrisponde a una pagina del quaderno."; return }
+        Task {
+            if await model.addPDFMarkups(marks), controller.view?.currentSelection === selection {
+                controller.view?.currentSelection = nil
+                controller.hasSelection = false
+            }
+        }
     }
 }
 
 @MainActor
 extension EditorViewModel {
-    func addPDFMarkups(_ marks: [(UUID, PDFMarkup)]) async {
-        guard hasLease, !interactionBusy, !navigating, await flush() else { return }
-        navigating = true; defer { navigating = false }
+    @discardableResult
+    func addPDFMarkups(_ marks: [(UUID, PDFMarkup)]) async -> Bool {
+        guard !marks.isEmpty, hasLease, !interactionBusy, !loading, !navigating, !hasActiveStroke else {
+            status = "Termina la modifica in corso e riprova."
+            return false
+        }
+        navigating = true
+        defer { navigating = false }
+        let sourceID = page?.id, owner = drawingLayerID
+        guard await flush(), hasLease, page?.id == sourceID, drawingLayerID == owner, !hasActiveStroke else { return false }
+        var groups: [UUID: [PDFMarkup]] = [:]
+        var cost = 0
+        for (id, value) in marks {
+            var mark = value
+            if id == sourceID { mark.layerID = owner == id ? nil : owner }
+            groups[id, default: []].append(mark)
+            cost += 256 + mark.text.utf8.count
+        }
         do {
-            let groups = Dictionary(grouping: marks, by: { $0.0 })
-            for (id, values) in groups {
-                guard var target = try await workspace.pages().first(where: { $0.id == id }) else { continue }
-                let before = EditorContentState(page: target, drawing: nil)
-                target.pdfMarkups = (target.pdfMarkups ?? []) + values.map(\.1)
-                target.revision += 1
-                let bytes = try await workspace.drawing(target) ?? PKDrawing().dataRepresentation()
-                let saved = try await workspace.save(target, drawing: bytes)
-                history.record(.content(before, EditorContentState(page: saved, drawing: nil)), label: "Evidenzia testo PDF")
-                if page?.id == saved.id { page = saved }
-            }
-            pages = try await workspace.pages(); scheduleMaintenance()
+            guard history.accepts(cost: cost) else { throw WorkspaceFailure.oversizedImport }
+            try await commitStudyMarkups(groups, removing: false)
+            let label = marks.first?.1.kind == .underline ? "Sottolinea testo PDF" : "Evidenzia testo PDF"
+            history.record(.studyMarks(groups), label: label, cost: cost)
+            status = label
+            return true
+        } catch PageLayerFailure.locked {
+            error = "Il livello di destinazione è bloccato o nascosto. Nessuna pagina è stata modificata."
         } catch { self.error = error.localizedDescription }
+        return false
+    }
+
+    /// Keep the writing surface and its zoom in place even when a selection
+    /// spans multiple pages in the reader. Only changed headers return from disk.
+    func commitStudyMarkups(_ groups: [UUID: [PDFMarkup]], removing: Bool) async throws {
+        var revisions: [UUID: Int] = [:]
+        var positions: [UUID: Int] = [:]
+        for (index, item) in pages.enumerated() where groups[item.id] != nil {
+            revisions[item.id] = item.revision; positions[item.id] = index
+        }
+        let changed = try await workspace.applyStudyMarkups(groups, removing: removing, expectedRevisions: revisions)
+        var updated = pages
+        for saved in changed {
+            if let index = positions[saved.id], updated.indices.contains(index), updated[index].id == saved.id {
+                updated[index] = saved
+            } else if let index = updated.firstIndex(where: { $0.id == saved.id }) { updated[index] = saved }
+            if let live = page, live.id == saved.id {
+                var current = live
+                current.pdfMarkups = saved.pdfMarkups
+                current.revision = saved.revision; current.lastEditedAt = saved.lastEditedAt
+                page = current
+            }
+        }
+        pages = updated
+        scheduleMaintenance()
     }
 }
 

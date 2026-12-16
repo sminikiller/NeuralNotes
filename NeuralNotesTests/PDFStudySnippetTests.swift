@@ -45,6 +45,96 @@ final class PDFStudySnippetTests: XCTestCase {
         let bounded = try XCTUnwrap(UIImage(data: large)?.cgImage)
         XCTAssertLessThanOrEqual(bounded.width, 2048); XCTAssertLessThanOrEqual(bounded.height, 2048)
     }
+    @MainActor func testPowerPointRebuildsACorruptCacheAndSeparatesAnimationModesAndSourceRevisions() async throws {
+        let manager = FileManager.default
+        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let original = project.appendingPathComponent("Tests/Fixtures/SlideStudy/SlideIsolation.pptx")
+        let file = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pptx")
+        try manager.copyItem(at: original, to: file)
+        defer { try? manager.removeItem(at: file) }
+        let cache = try XCTUnwrap(SlideDocumentRenderer.cachedFile(for: file, showAnimatedObjects: false))
+        defer { try? manager.removeItem(at: cache) }
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 720, height: 540)).writePDF(to: cache) { $0.beginPage() }
+        let incomplete = await SlideDocumentRenderer.validCachedFile(for: file, showAnimatedObjects: false)
+        XCTAssertNil(incomplete)
+        try Data("%PDF-1.4\ntruncated".utf8).write(to: cache)
+        let invalid = await SlideDocumentRenderer.validCachedFile(for: file, showAnimatedObjects: false)
+        XCTAssertNil(invalid)
+
+        let finished = expectation(description: "Rebuilt local slide cache")
+        var result: Result<URL, Error>?
+        let coordinator = SlideDocumentRenderer.Coordinator(source: file, showAnimatedObjects: false) {
+            result = $0; finished.fulfill()
+        }
+        let reader = SlideDocumentRenderer.makeWebView(coordinator: coordinator)
+        defer { reader.stopLoading(); coordinator.cancel() }
+        await fulfillment(of: [finished], timeout: 45)
+        let rebuilt = try XCTUnwrap(result).get()
+        XCTAssertEqual(rebuilt, cache)
+        let hit = await SlideDocumentRenderer.validCachedFile(for: file, showAnimatedObjects: false)
+        XCTAssertEqual(hit, cache)
+        let pdf = try XCTUnwrap(PDFDocument(url: cache))
+        XCTAssertEqual(pdf.pageCount, 13)
+        XCTAssertTrue(pdf.page(at: 12)?.string?.contains("Tredicesima slide") == true)
+        let view = ConceptPDFView(frame: .zero)
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.autoScales = true
+        let controller = PDFStudyController()
+        controller.attach(view)
+        defer { controller.detach() }
+        controller.load(file: file.absoluteString, package: manager.temporaryDirectory, index: 6, external: cache)
+        view.frame = CGRect(x: 0, y: 0, width: 380, height: 630)
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        let visible = try XCTUnwrap(view.page(for: CGPoint(x: 190, y: 315), nearest: true))
+        let displayed = try XCTUnwrap(view.document)
+        XCTAssertEqual(displayed.index(for: visible), 6)
+        XCTAssertEqual(controller.currentIndex, 6)
+        XCTAssertEqual(controller.outline.count, 13)
+        let found = displayed.findString("Tredicesima", withOptions: .caseInsensitive)
+        let match = try XCTUnwrap(found.first?.pages.first)
+        XCTAssertEqual(displayed.index(for: match), 12)
+        let slide = try XCTUnwrap(match.pageRef)
+        let request = try XCTUnwrap(PDFSnippetRequest.make(url: cache, index: 12, page: slide,
+            selection: CGRect(x: 496, y: 333, width: 8, height: 8)))
+        let data = try await PDFSnippetRenderer.shared.render(request)
+        let pixel = try XCTUnwrap(UIImage(data: data)?.cgImage)
+        XCTAssertEqual(pixel.width, 16); XCTAssertEqual(pixel.height, 16)
+        let otherMode = await SlideDocumentRenderer.validCachedFile(for: file, showAnimatedObjects: true)
+        XCTAssertNil(otherMode)
+        try manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: 123456789)], ofItemAtPath: file.path)
+        let changed = await SlideDocumentRenderer.validCachedFile(for: file, showAnimatedObjects: false)
+        XCTAssertNil(changed)
+    }
+
+    @MainActor func testSlideConversionRejectsChangingSourceBeforePublishingCachedPages() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pptx")
+        try Data("first version".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = try XCTUnwrap(SlideDocumentRenderer.cachedFile(for: file, showAnimatedObjects: false))
+        defer { try? FileManager.default.removeItem(at: first) }
+        let worker = SlideDocumentRenderer.Conversion(source: file, showAnimatedObjects: false)
+        let hit = await worker.lookup()
+        XCTAssertNil(hit)
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 720, height: 540)).pdfData { output in
+            output.beginPage()
+        }
+        try await worker.append(data.base64EncodedString(), size: data.count, offset: 0, length: data.count)
+        try await worker.addPages(start: 0, count: 1)
+        let time = try XCTUnwrap(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try Data("other version".utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: file.path)
+        let latest = try XCTUnwrap(SlideDocumentRenderer.cachedFile(for: file, showAnimatedObjects: false))
+        defer { try? FileManager.default.removeItem(at: latest) }
+        XCTAssertNotEqual(first, latest)
+        do {
+            _ = try await worker.finish(slides: 1)
+            XCTFail("Do not cache pages from a replaced presentation")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("modificata durante la conversione")) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: latest.path))
+    }
+
     @MainActor func testPowerPointRendererKeepsContentAndColorsOnEachOriginalSlide() async throws {
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let file = project.appendingPathComponent("Tests/Fixtures/SlideStudy/SlideIsolation.pptx")
@@ -169,6 +259,85 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(document.index(for: try XCTUnwrap(reopened.currentPage)), 3)
         next.detach()
     }
+    @MainActor func testSidebarSkipsRepeatedIndexingAndRebuildsAfterReplacingTheDocumentOrView() throws {
+        let url = try source(), other = try source()
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: other) }
+        let controller = PDFStudyController(), view = PDFView()
+        defer { controller.detach() }
+        let file = url.lastPathComponent, folder = url.deletingLastPathComponent()
+        controller.attach(view); controller.load(file: file, package: folder, index: 0)
+        var pages = (0..<1500).map { index in
+            var page = PageSnapshot(); page.pdfFile = file; page.pdfIndex = index; return page
+        }
+        pages[0].pdfMarkups = [PDFMarkup(kind: .highlight, x: 40, y: 60, width: 100, height: 20, text: "Studio")]
+        let active = pages[0].id
+        for _ in 0..<50 { controller.syncMarkups(pages, revision: 1, activePageID: active) }
+        XCTAssertEqual(controller.referenceIndexBuilds, 1)
+        XCTAssertEqual(controller.markupPageVisits, 1)
+        XCTAssertEqual(controller.referencePageID(at: 0), active)
+        let original = try XCTUnwrap(view.document?.page(at: 0)?.annotations.first)
+        pages[0].pdfMarkups?.append(PDFMarkup(kind: .underline, x: 20, y: 90, width: 60, height: 18, text: "Riga"))
+        controller.syncMarkups(pages, revision: 2, activePageID: active)
+        XCTAssertEqual(view.document?.page(at: 0)?.annotations.count, 2)
+        XCTAssertTrue(view.document?.page(at: 0)?.annotations.contains { $0 === original } == true)
+
+        controller.detach(); controller.attach(view); controller.load(file: file, package: folder, index: 0)
+        controller.syncMarkups(pages, revision: 2, activePageID: active)
+        XCTAssertEqual(view.document?.page(at: 0)?.annotations.count, 2)
+        let replacement = PDFView()
+        controller.attach(replacement); controller.load(file: file, package: folder, index: 0)
+        controller.syncMarkups(pages, revision: 2, activePageID: active)
+        XCTAssertEqual(replacement.document?.page(at: 0)?.annotations.count, 2)
+        controller.load(file: other.lastPathComponent, package: folder, index: 0)
+        controller.syncMarkups(pages, revision: 2, activePageID: active)
+        XCTAssertNil(controller.referencePageID(at: 0))
+        XCTAssertEqual(replacement.document?.page(at: 0)?.annotations.count, 0)
+    }
+
+    @MainActor func testSidebarUsesOneActiveCopyForItsAnnotationGeometryLinksAndTextSelections() throws {
+        let url = try source(); defer { try? FileManager.default.removeItem(at: url) }
+        let controller = PDFStudyController(), view = PDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        controller.attach(view); defer { controller.detach() }
+        controller.load(file: url.lastPathComponent, package: url.deletingLastPathComponent(), index: 0)
+        let pdfPage = try XCTUnwrap(view.document?.page(at: 0))
+        var first = PageSnapshot(); first.pdfFile = url.lastPathComponent; first.pdfIndex = 0
+        first.width = 400; first.height = 600
+        var copy = first; copy.id = UUID()
+        let layer = PageLayer(name: "Evidenziazioni")
+        copy.layers = [PageLayer(id: copy.id, name: "Base"), layer]
+        var mark = PDFMarkup(kind: .highlight, x: 40, y: 60, width: 100, height: 20, text: "Studio")
+        mark.layerID = layer.id
+        copy.pdfMarkups = [mark]
+        controller.syncMarkups([first, copy], revision: 1)
+        XCTAssertEqual(controller.referencePageID(at: 0), first.id)
+        XCTAssertTrue(pdfPage.annotations.isEmpty)
+        controller.syncMarkups([first, copy], revision: 1, activePageID: copy.id)
+        XCTAssertEqual(controller.referencePageID(at: 0), copy.id)
+        XCTAssertEqual(pdfPage.annotations.count, 1)
+        XCTAssertEqual(try XCTUnwrap(pdfPage.annotations.first).bounds.width, 100, accuracy: 0.1)
+        view.currentSelection = pdfPage.selection(for: NSRange(location: 0, length: 5))
+        let marks = controller.markups(kind: .underline, pages: [first, copy])
+        XCTAssertEqual(try XCTUnwrap(marks.first).0, copy.id)
+        copy.width = 800; copy.height = 1200
+        controller.syncMarkups([first, copy], revision: 2, activePageID: copy.id)
+        XCTAssertEqual(try XCTUnwrap(pdfPage.annotations.first).bounds.width, 50, accuracy: 0.1)
+        copy.layers?[1].isVisible = false
+        controller.syncMarkups([first, copy], revision: 3, activePageID: copy.id)
+        XCTAssertTrue(pdfPage.annotations.isEmpty)
+        copy.layers?[1].isVisible = true; copy.layers?[1].opacity = 0
+        controller.syncMarkups([first, copy], revision: 4, activePageID: copy.id)
+        XCTAssertTrue(pdfPage.annotations.isEmpty)
+        copy.layers?[1].opacity = 1
+        copy.layers?[1].composition = LayerComposition(opacity: 0, markups: [mark.id])
+        controller.syncMarkups([first, copy], revision: 5, activePageID: copy.id)
+        XCTAssertTrue(pdfPage.annotations.isEmpty)
+        copy.layers?[1].composition = nil
+        controller.syncMarkups([first, copy], revision: 6, activePageID: copy.id)
+        XCTAssertEqual(pdfPage.annotations.count, 1)
+        controller.syncMarkups([first, copy], revision: 6, activePageID: first.id)
+        XCTAssertTrue(pdfPage.annotations.isEmpty)
+    }
+
     @MainActor func testSidebarDoesNotVisitAllPDFPagesOnEveryPenRevision() throws {
         let url = try source(); defer { try? FileManager.default.removeItem(at: url) }
         let controller = PDFStudyController(), view = PDFView()
@@ -190,6 +359,118 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(view.document?.page(at: 0)?.annotations.count, 0, "Deleting a notebook page must also remove its owned sidebar markup")
         controller.detach()
     }
+    @MainActor func testCropPreviewAndOutputStayOnTheStartingSlideAfterResizeAndReverseDrag() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("slides-\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 300)).writePDF(to: url) { context in
+            context.beginPage(); context.beginPage()
+        }
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        let a = try XCTUnwrap(document.page(at: 0)), b = try XCTUnwrap(document.page(at: 1))
+        let view = ConceptPDFView(frame: CGRect(x: 0, y: 0, width: 460, height: 760))
+        view.displayMode = .singlePageContinuous; view.displayDirection = .vertical
+        view.document = document; view.snippetURL = url; view.snippetMode = true
+        view.scaleFactor = 1; view.setNeedsLayout(); view.layoutIfNeeded()
+        let overlay = try XCTUnwrap(view.subviews.compactMap { $0 as? PDFSnippetOverlay }.first)
+        var requests: [PDFSnippetRequest] = []
+        view.onSnippet = { requests.append($0) }
+        overlay.begin(at: view.convert(CGPoint(x: 100, y: 180), from: a))
+        view.frame.size.width = 380; view.scaleFactor = 0.8; view.layoutIfNeeded()
+        let end = view.convert(CGPoint(x: 360, y: 260), from: b)
+        let preview = try XCTUnwrap(overlay.update(to: end))
+        let expected = view.convert(CGRect(x: 100, y: 0, width: 260, height: 180), from: a)
+        XCTAssertEqual(preview.minX, expected.minX, accuracy: 1)
+        XCTAssertEqual(preview.minY, expected.minY, accuracy: 1)
+        XCTAssertEqual(preview.maxX, expected.maxX, accuracy: 1)
+        XCTAssertEqual(preview.maxY, expected.maxY, accuracy: 1)
+        overlay.update(to: end, finish: true)
+        let first = try XCTUnwrap(requests.first)
+        XCTAssertEqual(first.index, 0)
+        XCTAssertEqual(first.bounds.minY, 120, accuracy: 1)
+        XCTAssertEqual(first.bounds.maxY, 300, accuracy: 1)
+        XCTAssertFalse(view.snippetMode)
+
+        view.snippetMode = true
+        overlay.begin(at: view.convert(CGPoint(x: 340, y: 240), from: b))
+        overlay.update(to: view.convert(CGPoint(x: 40, y: 40), from: b), finish: true)
+        XCTAssertEqual(requests.count, 2)
+        let last = try XCTUnwrap(requests.last)
+        XCTAssertEqual(last.index, 1)
+        XCTAssertEqual(last.bounds.minX, 40, accuracy: 1)
+        XCTAssertEqual(last.bounds.minY, 60, accuracy: 1)
+        XCTAssertEqual(last.bounds.width, 300, accuracy: 1)
+        XCTAssertEqual(last.bounds.height, 200, accuracy: 1)
+    }
+
+    @MainActor func testRepeatedAndTallSnippetsFitTheZoomedNotebookViewportWithoutMovingIt() async throws {
+        let url = try source(), root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: url) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let model = EditorViewModel(workspace: workspace); await model.open()
+        let page = try XCTUnwrap(model.page)
+        let host = CanvasHost(canvas: model.canvas); host.model = model; model.pagePresenter = host
+        host.frame = CGRect(x: 0, y: 0, width: 560, height: 700)
+        host.synchronizePage(); host.layoutIfNeeded()
+        host.centerWritingArea(CGPoint(x: page.width * 0.8, y: page.height * 0.8))
+        let visible = host.surface.convert(host.bounds, from: host)
+        XCTAssertGreaterThan(visible.minY, 120)
+        let zoom = model.canvas.zoomScale, offset = model.canvas.contentOffset
+        let pdf = try XCTUnwrap(CGPDFDocument(url as CFURL)), reference = try XCTUnwrap(pdf.page(at: 1))
+        let small = try XCTUnwrap(PDFSnippetRequest.make(url: url, index: 0, page: reference,
+            selection: CGRect(x: 50, y: 470, width: 40, height: 25)))
+        try await model.insertPDFSnippet(small)
+        let first = model.selectionBounds
+        XCTAssertTrue(visible.contains(first))
+        let image = try XCTUnwrap(model.page?.images.first)
+        let stored = try XCTUnwrap(UIImage(contentsOfFile: workspace.package.appendingPathComponent(image.file).path)?.cgImage)
+        XCTAssertEqual(stored.width, 80); XCTAssertEqual(stored.height, 50)
+        try await model.insertPDFSnippet(small)
+        XCTAssertTrue(visible.contains(model.selectionBounds))
+        XCTAssertFalse(first.intersects(model.selectionBounds))
+
+        let tall = try XCTUnwrap(PDFSnippetRequest.make(url: url, index: 0, page: reference,
+            selection: CGRect(x: 20, y: 50, width: 45, height: 470)))
+        try await model.insertPDFSnippet(tall)
+        let last = try XCTUnwrap(model.page?.images.last)
+        XCTAssertTrue(visible.contains(model.selectionBounds))
+        XCTAssertEqual(last.width / last.height, 45.0 / 470.0, accuracy: 0.001)
+        XCTAssertEqual(model.canvas.zoomScale, zoom); XCTAssertEqual(model.canvas.contentOffset, offset)
+        XCTAssertEqual(model.selectedIDs, [last.id]); XCTAssertEqual(model.tool, .objects)
+        await model.performUndo(); XCTAssertEqual(model.page?.images.count, 2)
+        await model.performRedo(); XCTAssertEqual(model.page?.images.last, last)
+        _ = await model.close()
+    }
+
+    @MainActor func testExcerptIsPlacedAndSelectedOnTheActiveLayerAndRetainsItsSourceOnUndoRedo() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let model = EditorViewModel(workspace: workspace); await model.open()
+        let page = try XCTUnwrap(model.page), layer = PageLayer(name: "Estratti")
+        model.page?.layers = [PageLayer(id: page.id, name: "Base"), layer]
+        model.activeLayerID = layer.id
+        let source = try await workspace.addPage()
+        model.pages = try await workspace.pages()
+        XCTAssertTrue(model.insertPDFExcerpt(TextElement(text: "Prima citazione")))
+        let first = model.selectionBounds
+        var second = TextElement(text: "Seconda citazione")
+        second.pageLink = PageLinkTarget(documentID: workspace.documentID, pageID: source.id)
+        XCTAssertTrue(model.insertPDFExcerpt(second))
+        XCTAssertEqual(model.tool, .objects); XCTAssertEqual(model.selectedIDs, [second.id])
+        XCTAssertFalse(first.intersects(model.selectionBounds))
+        XCTAssertEqual(model.page?.texts.last?.layerID, layer.id)
+        await model.performUndo(); XCTAssertEqual(model.page?.texts.count, 1)
+        await model.performRedo(); XCTAssertEqual(model.page?.texts.last?.pageLink, second.pageLink)
+        model.page?.layers?[1].isLocked = true
+        XCTAssertFalse(model.insertPDFExcerpt(TextElement(text: "Da non inserire")))
+        XCTAssertEqual(model.page?.texts.count, 2)
+        _ = await model.close()
+    }
+
     @MainActor func testSnippetImportIsOneUndoAndPersistsWithoutImportingPDFPages() async throws {
         let url = try source(), root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: url) }

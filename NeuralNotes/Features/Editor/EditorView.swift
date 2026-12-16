@@ -191,7 +191,7 @@ struct EditorView: View {
                 .disabled(model.navigating || !model.hasLease)
             audioButton
             Button { panel = .study } label: { Label("Studia", systemImage: "sparkles") }
-            Button { toggleSidePDF() } label: { Label("PDF affiancato", systemImage: "rectangle.split.2x1") }.accessibilityIdentifier("editorSidePDF")
+            Button { toggleSidePDF() } label: { Label("PDF e PowerPoint affiancati", systemImage: "rectangle.split.2x1") }.accessibilityIdentifier("editorSidePDF")
             lensMenu
             actionsMenu
         }
@@ -511,13 +511,16 @@ struct EditorView: View {
         }.inspectorColumnWidth(min: 320, ideal: 400, max: 600)
     }
     private var pdfInspector: some View {
-        VStack(spacing: 0) {
-            PDFStudyPanel(model: model, close: { sideOpen = false })
-            // A question about the PDF opens under it, so the PDF stays in view.
-            if !lensFloating, let session = model.lensSession { pdfLens(session) }
+        GeometryReader { space in
+            VStack(spacing: 0) {
+                PDFStudyPanel(model: model, close: { sideOpen = false })
+                if !lensFloating, let session = model.lensSession {
+                    pdfLens(session, height: min(360, max(0, space.size.height * 0.46 - 44)))
+                }
+            }.frame(width: space.size.width, height: space.size.height)
         }
     }
-    private func pdfLens(_ session: LensSession) -> some View {
+    private func pdfLens(_ session: LensSession, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             Divider()
             HStack {
@@ -527,7 +530,7 @@ struct EditorView: View {
                 Button { model.closeLensSession() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                     .accessibilityLabel("Chiudi la conversazione")
             }.padding(.horizontal, 12).padding(.vertical, 6)
-            LensSessionView(model: model, session: session, insertPhoto: insertLensPhoto).id(session.id).frame(height: 360)
+            LensSessionView(model: model, session: session, insertPhoto: insertLensPhoto).id(session.id).frame(height: height).clipped()
         }
     }
     private var floatingToolbar: some View {

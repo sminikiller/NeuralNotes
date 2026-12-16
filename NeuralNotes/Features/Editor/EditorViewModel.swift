@@ -29,7 +29,18 @@ final class EditorViewModel {
     @ObservationIgnored private(set) var canvas = PKCanvasView()
     @ObservationIgnored weak var pagePresenter: (any EditorPagePresenter)?
     @ObservationIgnored let scrubThumbnails = ScrubThumbnailCache()
-    var pages: [PageSnapshot] = []
+    var pages: [PageSnapshot] = [] {
+        didSet { studyPagesRevision &+= 1; cachedStudyFiles = nil }
+    }
+    private(set) var studyPagesRevision: UInt64 = 0
+    @ObservationIgnored private var cachedStudyFiles: [String]?
+    var studyPDFFiles: [String] {
+        _ = studyPagesRevision
+        if let cachedStudyFiles { return cachedStudyFiles }
+        let files = Set(pages.compactMap(\.pdfFile)).sorted()
+        cachedStudyFiles = files
+        return files
+    }
     var sections: [NotebookSection] = []
     var page: PageSnapshot?
     var studyReview = false

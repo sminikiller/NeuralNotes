@@ -13,6 +13,32 @@ final class PDFStudyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["editorSidePDF"].waitForExistence(timeout: 10))
         return app
     }
+    @MainActor func testSideReaderJumpsAndResumesWithoutMovingTheNotebook() {
+        let app = openEditor()
+        let notebook = app.buttons["editorPageCounter"]
+        XCTAssertTrue(notebook.waitForExistence(timeout: 10))
+        let original = notebook.value as? String
+        XCTAssertNotNil(original)
+        let side = app.buttons["editorSidePDF"]
+        side.tap()
+        let counter = app.buttons["studyPageCounter"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        counter.tap()
+        let input = app.textFields["studyPageNumber"], jump = app.buttons["studyPageJump"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap(); input.typeText("4")
+        XCTAssertTrue(jump.isEnabled); jump.tap()
+        let atFour = NSPredicate(format: "exists == true AND value == %@", "4 di 6")
+        wait(for: [XCTNSPredicateExpectation(predicate: atFour, object: counter)], timeout: 10)
+        app.buttons["closeStudyInspector"].tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: counter)], timeout: 10)
+        side.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: atFour, object: counter)], timeout: 10)
+        XCTAssertEqual(notebook.value as? String, original)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "study-reader-page-four-notebook-independent"; shot.lifetime = .keepAlways; add(shot)
+    }
+
     @MainActor func testCompactSidebarLeavesRoomForPDFAndImportsAnImageWithUndo() {
         let app = openEditor(); app.buttons["editorSidePDF"].tap()
         let pdf = app.descendants(matching: .any)["studyPDFView"].firstMatch
@@ -21,9 +47,12 @@ final class PDFStudyUITests: XCTestCase {
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(pdf.frame.height, panel.frame.height * 0.75, "The PDF must occupy most of the sidebar, not stacked toolbars")
         XCTAssertTrue(app.buttons["studyPDFClip"].isHittable)
+        let readingFrame = pdf.frame
         app.buttons["studyPDFClip"].tap()
         let crop = app.descendants(matching: .any)["studyPDFCropOverlay"].firstMatch
         XCTAssertTrue(crop.waitForExistence(timeout: 5))
+        XCTAssertEqual(pdf.frame.height, readingFrame.height, accuracy: 2)
+        XCTAssertEqual(pdf.frame.minY, readingFrame.minY, accuracy: 2)
         crop.coordinate(withNormalizedOffset: .init(dx: 0.15, dy: 0.18)).press(forDuration: 0.1,
             thenDragTo: crop.coordinate(withNormalizedOffset: .init(dx: 0.8, dy: 0.45)))
         let undo = app.buttons["quickUndo"]

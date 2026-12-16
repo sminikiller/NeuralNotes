@@ -66,8 +66,8 @@ actor PDFSnippetRenderer {
 @MainActor
 final class PDFSnippetOverlay: UIView {
     weak var pdfView: ConceptPDFView?
-    private var start = CGPoint.zero
-    private weak var sourcePage: PDFPage?
+    private var startOnPage = CGPoint.zero
+    private var sourcePage: PDFPage?
     private let border = CAShapeLayer()
     init(pdfView: ConceptPDFView) {
         self.pdfView = pdfView
@@ -88,37 +88,129 @@ final class PDFSnippetOverlay: UIView {
     @objc private func nnSnippetDrag(_ gesture: UIPanGestureRecognizer) {
         guard let pdfView else { return }
         let point = gesture.location(in: pdfView)
-        if gesture.state == .began {
-            start = point; sourcePage = pdfView.page(for: point, nearest: false)
+        switch gesture.state {
+        case .began:
+            // A pan is recognized after the finger has already moved.
+            let translation = gesture.translation(in: pdfView)
+            begin(at: CGPoint(x: point.x - translation.x, y: point.y - translation.y))
+            update(to: point)
+        case .changed: update(to: point)
+        case .ended: update(to: point, finish: true)
+        default: reset()
         }
-        let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y), width: abs(point.x - start.x), height: abs(point.y - start.y))
-        border.path = UIBezierPath(rect: rect).cgPath
-        if gesture.state == .ended {
-            defer { reset() }
-            guard rect.width >= 8, rect.height >= 8, let sourcePage, let reference = sourcePage.pageRef,
-                  let document = pdfView.document, let url = pdfView.snippetURL else { return }
-            let index = document.index(for: sourcePage)
-            guard index != NSNotFound, let request = PDFSnippetRequest.make(url: url, index: index,
-                page: reference, selection: pdfView.convert(rect, to: sourcePage)) else { return }
-            pdfView.snippetMode = false; pdfView.onSnippet?(request)
-        } else if gesture.state == .cancelled || gesture.state == .failed { reset() }
+    }
+
+    func begin(at point: CGPoint) {
+        reset()
+        guard let pdfView, let page = pdfView.page(for: point, nearest: false) else { return }
+        sourcePage = page
+        startOnPage = pdfView.convert(point, to: page)
+    }
+
+    @discardableResult
+    func update(to point: CGPoint, finish: Bool = false) -> CGRect? {
+        defer { if finish { reset() } }
+        guard let pdfView, let sourcePage, let reference = sourcePage.pageRef,
+              let document = pdfView.document, document === sourcePage.document else { reset(); return nil }
+        // Keep the first corner in page space when the pane changes size.
+        // Draw exactly the portion that can be imported, even across a page break.
+        let end = pdfView.convert(point, to: sourcePage)
+        let rect = CGRect(origin: startOnPage, size: CGSize(width: end.x - startOnPage.x, height: end.y - startOnPage.y))
+            .standardized.intersection(reference.getBoxRect(.cropBox))
+        guard !rect.isEmpty else { border.path = nil; return nil }
+        let preview = pdfView.convert(rect, from: sourcePage)
+        border.path = UIBezierPath(rect: convert(preview, from: pdfView)).cgPath
+        guard finish, preview.width >= 8, preview.height >= 8, let url = pdfView.snippetURL else { return preview }
+        let index = document.index(for: sourcePage)
+        guard index != NSNotFound, let request = PDFSnippetRequest.make(url: url, index: index,
+            page: reference, selection: rect) else { return preview }
+        pdfView.snippetMode = false; pdfView.onSnippet?(request)
+        return preview
     }
 }
 
 @MainActor
 extension EditorViewModel {
     func insertPDFSnippet(_ request: PDFSnippetRequest) async throws {
-        guard let destination = page?.id, hasLease, canEditActiveLayer, !interactionBusy, !navigating else { return }
+        guard let destination = page?.id, readyForExcerpt else { throw CocoaError(.userCancelled) }
+        endTextEdit()
         let owner = drawingLayerID
         let data = try await PDFSnippetRenderer.shared.render(request)
         try Task.checkCancellation()
-        guard page?.id == destination, drawingLayerID == owner, hasLease, canEditActiveLayer, !interactionBusy, !navigating else {
+        guard page?.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
             throw CocoaError(.userCancelled)
         }
-        let element = try await DocumentServices.importImage(data: data, into: workspace)
-        guard page?.id == destination, drawingLayerID == owner, hasLease, canEditActiveLayer, !interactionBusy, !navigating else {
+        // The renderer already produced an upright, bounded PNG. Importing it
+        // as a camera photo would decode and encode those same pixels again.
+        let file = try await workspace.storeImage(data)
+        try Task.checkCancellation()
+        guard let current = page, current.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
             throw CocoaError(.userCancelled)
         }
+        let area = excerptArea(on: current)
+        let box = request.bounds.intersection(CGRect(origin: .zero, size: request.pageSize))
+        let scale = min(2, min(520, area.width * 0.94) / box.width, area.height * 0.94 / box.height)
+        let size = CGSize(width: box.width * scale, height: box.height * scale)
+        let origin = excerptOrigin(size, in: area, on: current)
+        var element = ImageElement(file: file, width: size.width, height: size.height)
+        element.x = origin.x; element.y = origin.y
+        chooseTool(.objects)
         addImage(element)
+    }
+
+    @discardableResult
+    func insertPDFExcerpt(_ excerpt: TextElement) -> Bool {
+        guard readyForExcerpt, !excerpt.text.isEmpty else { return false }
+        endTextEdit()
+        guard let current = page else { return false }
+        let area = excerptArea(on: current)
+        var element = excerpt
+        element.width = min(480, area.width)
+        element.y = 0
+        let size = RichText.bounds(element, pageHeight: current.height).size
+        let origin = excerptOrigin(size, in: area, on: current)
+        element.x = origin.x; element.y = max(0, min(origin.y, current.height - size.height))
+        mutatePage("Inserisci estratto PDF") { $0.texts.append(element) }
+        chooseTool(.objects)
+        selectedObjectID = element.id
+        return true
+    }
+
+    private var readyForExcerpt: Bool {
+        hasLease && canEditActiveLayer && !loading && !navigating && !hasActiveStroke && handwriting == nil
+    }
+
+    private func excerptArea(on page: PageSnapshot) -> CGRect {
+        var area = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+        if let host = pagePresenter as? CanvasHost, host.surface.page.id == page.id {
+            let visible = host.surface.convert(host.bounds, from: host).intersection(area)
+            if !visible.isEmpty { area = visible }
+        }
+        return area.insetBy(dx: min(24, area.width * 0.06), dy: min(48, area.height * 0.10))
+    }
+
+    // Keep repeated snippets apart without inspecting every stroke or changing
+    // the zoom. Use the least obstructed position if the view is already full.
+    private func excerptOrigin(_ size: CGSize, in area: CGRect, on page: PageSnapshot) -> CGPoint {
+        var obstacles = page.images.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        for text in page.texts where text.y < area.maxY && text.x < area.maxX && text.x + text.width > area.minX {
+            obstacles.append(RichText.bounds(text, pageHeight: page.height))
+        }
+        let dx = max(0, area.width - size.width), dy = max(0, area.height - size.height)
+        var best = area.origin, minimum = CGFloat.infinity
+        for y in [CGFloat(0.5), 1, 0, 0.75, 0.25] {
+            for x in [CGFloat(0.5), 0, 1] {
+                let origin = CGPoint(x: area.minX + x * dx, y: area.minY + y * dy)
+                let frame = CGRect(origin: origin, size: size).insetBy(dx: -4, dy: -4)
+                var overlap: CGFloat = 0
+                for obstacle in obstacles where frame.intersects(obstacle) {
+                    let part = frame.intersection(obstacle)
+                    overlap += part.width * part.height
+                }
+                if overlap == 0 { return origin }
+                if overlap < minimum { best = origin; minimum = overlap }
+            }
+        }
+        return best
     }
 }

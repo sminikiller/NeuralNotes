@@ -379,6 +379,79 @@ final class StudyWorkspaceIntegrationTests: XCTestCase {
             XCTAssertEqual((model.canvas.tool as? PKInkingTool)?.inkType, .fountainPen)
         }
     }
+    @MainActor func testSideReaderPositionCoalescesScrollAndKeepsSeparateNotebookAndAnimationSettings() throws {
+        let first = UUID(), second = UUID()
+        defer {
+            for id in [first, second] { UserDefaults.standard.removeObject(forKey: StudyReadingPosition.key(id)) }
+        }
+        let legacy = Data(#"{"file":"old.pdf","index":12}"#.utf8)
+        let old = try JSONDecoder().decode(StudyReadingPosition.self, from: legacy)
+        XCTAssertNil(old.showAnimatedObjects)
+        let writer = StudyPositionWriter()
+        writer.start(old, notebook: first)
+        for index in 13...112 { writer.update(file: old.file, index: index) }
+        XCTAssertEqual(StudyReadingPosition.read(first)?.index, 12)
+        let slides = StudyReadingPosition(file: "lesson.pptx", bookmark: Data([2]), index: 4, showAnimatedObjects: true)
+        writer.start(slides, notebook: second)
+        XCTAssertEqual(StudyReadingPosition.read(first)?.index, 112)
+        writer.update(file: slides.file, index: 79)
+        writer.update(file: old.file, index: 0)
+        writer.update(file: slides.file, index: -1)
+        writer.flush()
+        let stored = try XCTUnwrap(StudyReadingPosition.read(second))
+        XCTAssertEqual(stored.index, 79)
+        XCTAssertEqual(stored.bookmark, slides.bookmark)
+        XCTAssertEqual(stored.showAnimatedObjects, true)
+    }
+
+    @MainActor func testSideReaderMultiPageMarkupIsOneUndoAndKeepsLayerDrawingAndPage() async throws {
+        try await fixture { model in
+            let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
+                for title in ["Prima", "Seconda"] {
+                    context.beginPage()
+                    (title as NSString).draw(at: CGPoint(x: 60, y: 100), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+                }
+            }
+            let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+            defer { try? FileManager.default.removeItem(at: input) }
+            try bytes.write(to: input)
+            let imported = try await DocumentServices.importPDF(from: input, into: model.workspace)
+            let a = try XCTUnwrap(imported.first), b = try XCTUnwrap(imported.last)
+            XCTAssertNotEqual(a.id, b.id)
+            model.pages = try await model.workspace.pages()
+            try await model.load(a)
+            let layer = PageLayer(name: "Note")
+            model.page?.layers = [PageLayer(id: a.id, name: "Base", isLocked: true), layer]
+            model.installLayerInk(PKDrawing(strokes: [stroke()]), owner: layer.id)
+            model.drawingChanged()
+            let flushed = await model.flush()
+            XCTAssertTrue(flushed)
+            model.history = .init()
+            let ink = try XCTUnwrap(model.page?.layers?.last?.drawingFile)
+            let generation = model.inkDisplayGeneration
+            let first = PDFMarkup(kind: .underline, x: 60, y: 100, width: 66, height: 24, text: "Prima")
+            let second = PDFMarkup(kind: .underline, x: 60, y: 100, width: 97, height: 24, text: "Seconda")
+            await model.addPDFMarkups([(a.id, first), (b.id, second)])
+            XCTAssertNil(model.error)
+            XCTAssertEqual(model.page?.pdfMarkups?.first?.layerID, layer.id)
+            XCTAssertEqual(model.pages.first { $0.id == b.id }?.pdfMarkups, [second])
+            await model.performUndo()
+            XCTAssertFalse(model.canUndo)
+            XCTAssertNil(model.page?.pdfMarkups)
+            XCTAssertNil(model.pages.first { $0.id == b.id }?.pdfMarkups)
+            await model.performRedo()
+            XCTAssertEqual(model.page?.id, a.id)
+            XCTAssertEqual(model.activeLayerID, layer.id)
+            XCTAssertEqual(model.inkDisplayGeneration, generation)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+            let stored = try await model.workspace.pageSnapshot(a.id)
+            let next = try await model.workspace.pageSnapshot(b.id)
+            XCTAssertEqual(stored.layers?.last?.drawingFile, ink)
+            XCTAssertEqual(stored.pdfMarkups?.first?.id, first.id)
+            XCTAssertEqual(next.pdfMarkups, [second])
+        }
+    }
+
     @MainActor func testPDFTextMarkupsPersistSeparatelyAndUndoPreservesTheOriginalPDF() async throws {
         try await fixture { model in
             let bytes = pdf(), input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")

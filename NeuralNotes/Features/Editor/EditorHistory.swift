@@ -24,6 +24,7 @@ enum EditorEdit {
     case content(EditorContentState, EditorContentState)
     case order([UUID], [UUID], UUID?, UUID?)
     case pages([EditorContentState], [EditorContentState], UUID, UUID)
+    case studyMarks([UUID: [PDFMarkup]])
     case disk(EditorDiskChange)
     case sections([NotebookSection], [NotebookSection])
 }
@@ -167,6 +168,8 @@ extension EditorViewModel {
                 let target = undo ? before : after
                 try await workspace.replaceSections(target, expected: undo ? after : before)
                 sections = target
+            case .studyMarks(let groups):
+                try await commitStudyMarkups(groups, removing: undo)
             case .disk(let change):
                 try await restoreDiskChange(change, undo: undo)
             }
