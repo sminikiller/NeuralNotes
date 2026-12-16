@@ -77,12 +77,15 @@ final class PDFStudyUITests: XCTestCase {
         search.tap()
         let query = app.textFields["studyPDFQuery"]
         XCTAssertTrue(query.waitForExistence(timeout: 5))
-        let results = app.descendants(matching: .any)["studyPDFResults"].firstMatch
         let previous = app.buttons["studyPDFPrevious"], next = app.buttons["studyPDFNext"]
         let insert = app.buttons["studyPDFInsertText"]
         @MainActor func expectCounter(_ value: String) {
-            let displayed = NSPredicate(format: "exists == true AND value == %@", value)
-            wait(for: [XCTNSPredicateExpectation(predicate: displayed, object: results)], timeout: 10)
+            // Match both properties in one accessibility snapshot. Resolving
+            // existence and then reading the value separately can stall while
+            // the software keyboard is opening on a loaded simulator.
+            let displayed = NSPredicate(format: "identifier == %@ AND value == %@", "studyPDFResults", value)
+            let counter = app.descendants(matching: .any).matching(displayed).firstMatch
+            XCTAssertTrue(counter.waitForExistence(timeout: 25), "Missing exact sidebar result count: \(value)")
         }
 
         // The fixture has one occurrence on each of six pages. Counting matches
