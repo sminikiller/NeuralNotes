@@ -31,11 +31,8 @@ final class HandwritingUITests: XCTestCase {
         }
         app.buttons["tool-Oggetti"].tap(); app.buttons["Seleziona tutto"].tap()
         let menu = app.buttons["handwritingMenu"]
-        // The selection strip scrolls without changing the page viewport.
-        if !menu.isHittable {
-            app.scrollViews["selectionActionsScroll"].swipeLeft()
-        }
         XCTAssertTrue(menu.waitForExistence(timeout: 5)); XCTAssertTrue(menu.isEnabled)
+        XCTAssertTrue(menu.isHittable, "Grafia should be directly reachable on the landscape toolbar")
         return canvas
     }
     @MainActor private func choose(_ command: String, in app: XCUIApplication) -> XCUIElement {

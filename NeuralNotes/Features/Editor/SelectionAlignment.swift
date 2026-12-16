@@ -82,7 +82,7 @@ struct SelectionAlignmentMenu: View {
             ForEach(SelectionArrangement.allCases, id: \.self) { action in
                 Button(action.title) { model.arrangeSelection(action) }.disabled(count < action.minimumCount)
             }
-        } label: { Image(systemName: "align.horizontal.left") }
+        } label: { Label("Allinea", systemImage: "align.horizontal.left") }
             .accessibilityLabel("Allinea e distribuisci").accessibilityIdentifier("selectionAlignment")
             .disabled(count < 2)
     }

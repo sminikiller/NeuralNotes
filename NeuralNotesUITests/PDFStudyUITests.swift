@@ -58,7 +58,51 @@ final class PDFStudyUITests: XCTestCase {
         let undo = app.buttons["quickUndo"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)], timeout: 15)
         XCTAssertFalse(crop.isHittable, "The clipping tool must return to PDF navigation after one selection")
+        let more = app.buttons["selectionMoreActions"]
+        let transfer = app.buttons["selectionTransfer"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        @MainActor func checkImageCommands() {
+            let boundary = panel.frame.minX
+            var previous: CGRect?
+            for name in ["selectionQuickCopy", "selectionQuickCut", "selectionQuickPaste", "selectionQuickCrop", "selectionQuickDelete", "selectionMoreActions"] {
+                let button = app.buttons[name]
+                XCTAssertTrue(button.isHittable, "Missing quick action \(name)")
+                let rect = button.frame
+                XCTAssertGreaterThanOrEqual(rect.width, 44, name)
+                XCTAssertGreaterThanOrEqual(rect.height, 44, name)
+                XCTAssertGreaterThanOrEqual(rect.minX, 0)
+                XCTAssertLessThanOrEqual(rect.maxX, boundary, "A control overlaps the document")
+                if let previous {
+                    XCTAssertGreaterThanOrEqual(rect.minX, previous.maxX)
+                    XCTAssertEqual(rect.midY, previous.midY, accuracy: 1)
+                }
+                previous = rect
+            }
+        }
+        checkImageCommands()
+        XCTAssertTrue(transfer.isHittable)
+        XCTAssertTrue(app.buttons["selectionPageDrag"].isHittable)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = "compact-sidebar-PDF-image-in-notebook"; shot.lifetime = .keepAlways; add(shot)
+
+        // Reduce the editor's width with the reader still open. Opening the
+        // destination through the compact menu must keep the selection alive.
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .landscapeLeft }
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width < app.frame.height && more.isHittable
+        }, object: app)], timeout: 15)
+        checkImageCommands()
+        let narrow = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        narrow.name = "portrait-sidebar-selection-shortcuts"; narrow.lifetime = .keepAlways; add(narrow)
+        if !transfer.exists { more.tap() }
+        XCTAssertTrue(transfer.waitForExistence(timeout: 10))
+        XCTAssertTrue(transfer.isHittable)
+        transfer.tap()
+        let destination = app.buttons["selectionNewPageAfter"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        app.buttons["selectionTransferCancel"].tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: destination)], timeout: 10)
+        XCTAssertTrue(app.buttons["selectionQuickCrop"].isHittable)
         app.buttons["closeStudyInspector"].tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: panel)], timeout: 10)
         XCTAssertTrue(app.buttons["selectionTransfer"].waitForExistence(timeout: 8))

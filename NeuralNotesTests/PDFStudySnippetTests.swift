@@ -263,6 +263,71 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(ancestor as? UIScrollView).showsVerticalScrollIndicator)
     }
 
+    @MainActor private func shortSlideReader(height: CGFloat) throws -> (PDFStudyController, ConceptPDFView, UIScrollView, PDFDocument) {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 300)).pdfData { output in
+            for _ in 0..<6 { output.beginPage() }
+        }
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let view = ConceptPDFView(frame: CGRect(x: 0, y: 0, width: 420, height: height))
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = false
+        view.autoScales = false
+        let controller = PDFStudyController()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        controller.preparedExternal = (url, document)
+        controller.attach(view)
+        controller.load(file: url.absoluteString, package: url.deletingLastPathComponent(), index: 0, external: url)
+        view.scaleFactor = 1
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        return (controller, view, try XCTUnwrap(StudySlideScrollPosition.scrollView(in: view)), document)
+    }
+
+    @MainActor func testSmallScrollReleasesExplicitJumpWithoutAPDFKitPageChange() async throws {
+        let (controller, view, scroll, document) = try shortSlideReader(height: 1050)
+        defer { controller.detach() }
+        // Both first slides clamp to the top. Pick one other than the page
+        // PDFKit reports, without depending on its tie-break for visible pages.
+        let centre = document.index(for: try XCTUnwrap(view.currentPage))
+        let target = centre == 0 ? 1 : 0
+        controller.go(to: target)
+        XCTAssertEqual(controller.currentIndex, target)
+        XCTAssertEqual(document.index(for: try XCTUnwrap(view.currentPage)), centre)
+        var saved: Int?
+        controller.didReadPage = { _, index in saved = index }
+        scroll.contentOffset.y += 8
+        let deadline = ContinuousClock.now + .seconds(2)
+        while saved == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(document.index(for: try XCTUnwrap(view.currentPage)), centre)
+        XCTAssertEqual(controller.currentIndex, centre)
+        XCTAssertEqual(saved, centre)
+    }
+
+    @MainActor func testShrinkingTheSidebarReleasesAnOffscreenSlideAtTheSameOffset() async throws {
+        let (controller, view, scroll, document) = try shortSlideReader(height: 750)
+        defer { controller.detach() }
+        let last = try XCTUnwrap(document.page(at: 5))
+        controller.go(to: 5)
+        let offset = scroll.contentOffset
+        XCTAssertEqual(controller.currentIndex, 5)
+        XCTAssertTrue(view.bounds.intersects(view.convert(last.bounds(for: view.displayBox), from: last)))
+        var saved: Int?
+        controller.didReadPage = { _, index in saved = index }
+        view.frame.size.height = 420
+        view.layoutIfNeeded()
+        // Keep the same top edge even if PDFKit tries to recenter the document.
+        scroll.setContentOffset(offset, animated: false)
+        view.layoutIfNeeded()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while saved == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(scroll.contentOffset.y, offset.y, accuracy: 0.1)
+        XCTAssertFalse(view.bounds.intersects(view.convert(last.bounds(for: view.displayBox), from: last)))
+        let visible = document.index(for: try XCTUnwrap(view.currentPage))
+        XCTAssertNotEqual(visible, 5)
+        XCTAssertEqual(controller.currentIndex, visible)
+        XCTAssertEqual(saved, visible)
+    }
+
     @MainActor func testSideSearchTracksThePageNotTheMatchNumberAndReleasesItOnScroll() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }

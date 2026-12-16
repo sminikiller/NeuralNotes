@@ -614,7 +614,7 @@ Correggi testo digitato usando i gesti di iPadOS.
 Sposta contenuti modificabili o ricava un’immagine trasparente.
 
 1. Con il lazo misto o con Oggetti seleziona inchiostro e oggetti. Copia mantiene l’originale. Taglia rimuove la selezione dopo averla copiata. Duplica aggiunge una copia sulla pagina.
-2. Usa Incolla dalla barra della selezione. Per una destinazione precisa, usa Copia o sposta in un’altra pagina. Copiando insieme due nodi puoi mantenere i collegamenti interni alla selezione.
+2. Usa Incolla dalla barra della selezione. Se lo spazio si riduce, tocca i due fogli per copiare, le forbici per tagliare o la tavoletta con il foglio per incollare. Apri Azioni (⋯) per i comandi che non entrano nella barra. Per scegliere una destinazione precisa, tocca Altra pagina. Copiando insieme due nodi puoi mantenere i collegamenti interni alla selezione.
 3. Per usare il risultato come immagine in un’altra app, scegli Copia come immagine o Condividi immagine. Il PNG della selezione ha sfondo trasparente. Per esportare anche la carta scegli Pagina PNG.
 
 #### Esercizi
@@ -658,18 +658,18 @@ Organizza sezioni e sottosezioni conservando le pagine.
 
 Scegli una miniatura o crea una nuova pagina, con un solo annulla.
 
-1. Con Oggetti seleziona inchiostro, immagini, testo o forme. Premi Copia o sposta in un’altra pagina nella barra della selezione.
+1. Con Oggetti seleziona inchiostro, immagini, testo o forme. Tocca Altra pagina nella barra della selezione. Con il lettore affiancato o in una finestra stretta, cerca il comando in Azioni (⋯).
 2. Scegli Sposta oppure Copia. Tocca la miniatura di destinazione, cercala per numero o titolo, oppure scegli Nuova dopo la pagina di origine oppure Nuova alla fine del quaderno.
-3. Per trascinare senza aprire finestre premi Trascina sulle miniature nella barra della selezione. In Solo foglio apri gli strumenti essenziali e Azioni sulla selezione. Tieni premuta la selezione sul foglio e trascinala sopra una miniatura; scegli prima Sposta o Copia. Puoi anche toccare la miniatura, oppure chiudere la striscia per tornare a muovere normalmente gli oggetti.
+3. Con almeno due pagine puoi anche scegliere Miniature nella barra o in Azioni (⋯). In Solo foglio apri gli strumenti essenziali, poi Azioni sulla selezione e Trascina sulle miniature. Scegli Sposta o Copia, tieni premuta la selezione sul foglio e trascinala sopra una miniatura. Puoi anche toccare la miniatura, oppure chiudere la striscia per tornare a muovere normalmente gli oggetti.
 4. La selezione viene proporzionata se lo spazio disponibile è più piccolo. Una sola azione Annulla ripristina origine e destinazione; se hai creato una pagina nuova, la rimuove dall’ordine attivo.
-5. Per incollare altrove solo gli elementi selezionati, usa Copia come immagine dal menu Trasforma selezione. Condividi immagine apre il foglio di condivisione: il PNG è trasparente e a risoluzione doppia, senza carta o PDF di sfondo.
+5. Per incollare altrove solo gli elementi selezionati, scegli Azioni (⋯) → Usa la selezione → Copia come immagine. Condividi immagine apre il foglio di condivisione: il PNG è trasparente e a risoluzione doppia, senza carta o PDF di sfondo.
 
 #### Esercizi
 
-- [ ] Seleziona una forma con Oggetti e usa Copia o sposta in un’altra pagina. Copiala nella pagina 2, poi sposta l’originale su una pagina nuova.
+- [ ] Seleziona una forma con Oggetti e tocca Altra pagina nella barra o in Azioni (⋯). Copiala nella pagina 2, poi sposta l’originale su una pagina nuova.
   **Risultato atteso** — La copia rimane in pagina 2 e lo spostamento svuota soltanto la posizione d’origine. Un Annulla ripristina l’ultima operazione.
 
-- [ ] Apri Trascina sulle miniature, scegli Copia e tieni premuta la selezione, poi trascinala sulla miniatura.
+- [ ] Apri Miniature, scegli Copia e tieni premuta la selezione, poi trascinala sulla miniatura.
   **Risultato atteso** — La pagina di destinazione contiene una copia e l’originale è ancora presente.
 
 ### Elimina elementi di un tipo

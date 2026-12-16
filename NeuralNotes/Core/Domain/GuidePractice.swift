@@ -244,11 +244,11 @@ enum GuidePractice {
     private static let part3: [String: [GuideExercise]] = [
         "selection-transfer": [
             .init(
-                "Seleziona una forma con Oggetti e usa Copia o sposta in un’altra pagina. Copiala nella pagina 2, poi sposta l’originale su una pagina nuova.",
+                "Seleziona una forma con Oggetti e tocca Altra pagina nella barra o in Azioni (⋯). Copiala nella pagina 2, poi sposta l’originale su una pagina nuova.",
                 "La copia rimane in pagina 2 e lo spostamento svuota soltanto la posizione d’origine. Un Annulla ripristina l’ultima operazione."
             ),
             .init(
-                "Apri Trascina sulle miniature, scegli Copia e tieni premuta la selezione, poi trascinala sulla miniatura.",
+                "Apri Miniature, scegli Copia e tieni premuta la selezione, poi trascinala sulla miniatura.",
                 "La pagina di destinazione contiene una copia e l’originale è ancora presente."
             ),
         ],

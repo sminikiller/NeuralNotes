@@ -11,6 +11,7 @@ struct EditorQuickToolbar: View {
     @State private var paletteOpen = false
     @State private var rowWidth: CGFloat = 0
     @State private var selectionOpen = false
+    @State private var transferOpen = false
     @State private var lensOpen = false
     @State private var optionsTool: WorkspaceTool?
     @State private var allToolsOpen = false
@@ -81,7 +82,9 @@ struct EditorQuickToolbar: View {
                     .padding(.horizontal, 8).padding(.vertical, 3).background(.regularMaterial, in: Capsule())
                     .accessibilityLabel("Livello attivo: \(name)").accessibilityIdentifier("activeLayerBadge")
             }
-            if model.tool == .objects && !vertical { selectionBar.padding(6).frame(maxWidth: 700).background(.regularMaterial, in: Capsule()) }
+            if model.tool == .objects && !vertical {
+                selectionBar.padding(6).background(.regularMaterial, in: Capsule()).frame(maxWidth: 850)
+            }
             // The Lens commands sit right under the toolbar, not over the page.
             if model.tool == .lens && !vertical { LensModeBar(model: model, actions: lens) }
         }.buttonStyle(EditorIconButtonStyle())
@@ -137,93 +140,162 @@ struct EditorQuickToolbar: View {
         }.accessibilityLabel("Colore \(color.hex)").accessibilityAddTraits(InkColor(model.ink) == color ? .isSelected : [])
     }
     private var selectionBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button { model.selectAll() } label: { Image(systemName: "checkmark.square") }
-                    .accessibilityLabel("Seleziona tutto")
-                    .accessibilityValue(Text(hasSelection ? "Selezione attiva" : "Nessuna selezione"))
-                if hasSelection {
-                    Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
-                        .accessibilityLabel("Copia selezione")
-                    Button("Taglia", systemImage: "scissors") { model.cutSelection() }
-                        .accessibilityIdentifier("selectionQuickCut")
-                }
-                Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
+        SelectionActionStrip(selectAll: selectAllButton, editing: editingCommands,
+                             contextual: contextualCommands, options: selectionOptions)
+            .sheet(isPresented: $transferOpen) { SelectionDestinationPanel(model: model) }
+    }
+
+    private var selectAllButton: some View {
+        Button("Seleziona tutto", systemImage: "checkmark.square") { model.selectAll() }
+            .accessibilityValue(Text(hasSelection ? "Selezione attiva" : "Nessuna selezione"))
+            .help("Seleziona tutto")
+    }
+
+    @ViewBuilder private var editingCommands: some View {
+        if hasSelection {
+            Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
+                .accessibilityLabel("Copia selezione").help("Copia selezione")
+                .accessibilityIdentifier("selectionQuickCopy")
+            Button("Taglia", systemImage: "scissors") { model.cutSelection() }
+                .accessibilityIdentifier("selectionQuickCut").help("Taglia selezione")
+        }
+        Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
+            .accessibilityIdentifier("selectionQuickPaste").help("Incolla")
+        if selectedImage {
+            Button("Ritaglia", systemImage: "crop", action: crop)
+                .accessibilityIdentifier("selectionQuickCrop").help("Ritaglia immagine")
+            Button("Elimina", systemImage: "trash", role: .destructive) { model.deleteSelectedObject() }
+                .accessibilityIdentifier("selectionQuickDelete").help("Elimina immagine")
+        }
+    }
+
+    @ViewBuilder private var contextualCommands: some View {
+        if hasSelection { SelectionTransferButton { transferOpen = true } }
+        if hasSelection && model.pages.count > 1 {
+            Button("Miniature", systemImage: "rectangle.grid.1x2") {
+                selectionOpen = false
+                model.selectionPageDragMode.toggle()
+            }
+            .accessibilityLabel("Trascina sulle miniature").help("Trascina sulle miniature")
+            .accessibilityIdentifier("selectionPageDrag")
+        }
+        if model.arrangementCount >= 2 { SelectionAlignmentMenu(model: model) }
+        if !model.selectedShapes.isEmpty || model.selectedConnector != nil {
+            Button("Stile", systemImage: "slider.horizontal.3") { model.editSelection() }
+                .accessibilityIdentifier("selectionShapeStyle")
+        }
+        if model.selectionIncludesInk { HandwritingMenu(model: model) }
+    }
+
+    @ViewBuilder private var selectionOptions: some View {
+        if hasSelection {
+            Section {
                 if selectedImage {
-                    Button("Ritaglia", systemImage: "crop", action: crop)
-                    Button("Elimina", systemImage: "trash", role: .destructive) { model.deleteSelectedObject() }
+                    Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }
+                } else { SelectionEditButtons(model: model, includesCut: false) }
+                if model.selectedIDs.count == 1, model.selectedShapes.isEmpty, model.selectedConnector == nil {
+                    Button("Modifica oggetto", systemImage: "pencil") { model.editSelection() }
                 }
-                if hasSelection { MoveSelectionMenu(model: model) }
-                if hasSelection && model.pages.count > 1 {
-                    Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") {
-                        selectionOpen = false
-                        model.selectionPageDragMode.toggle()
-                    }
-                    .accessibilityIdentifier("selectionPageDrag")
+            }
+            Menu("Dimensioni e rotazione") {
+                Button("Ingrandisci 10%") { model.transformSelection(scale: 1.1) }
+                Button("Riduci 10%") { model.transformSelection(scale: 1 / 1.1) }
+                Button("Ruota a destra 15°") { model.transformSelection(degrees: 15) }
+                Button("Ruota a sinistra 15°") { model.transformSelection(degrees: -15) }
+            }
+            if selectedImage {
+                Button("Raddrizza immagine", systemImage: "viewfinder") { model.imageStraightenRequest += 1 }
+                Button("Ruota immagine", systemImage: "rotate.right") { model.rotateSelectedImage() }
+            }
+            if model.selectedIDs.count == 1, let id = model.selectedObjectID {
+                if model.page?.shapes?.contains(where: { $0.id == id }) == true {
+                    Button("Testo nella forma", systemImage: "textformat") { model.editDiagramLabel(id) }
+                        .accessibilityIdentifier("selectionDiagramLabel")
                 }
-                if model.arrangementCount >= 2 { SelectionAlignmentMenu(model: model) }
-                if !model.selectedShapes.isEmpty || model.selectedConnector != nil {
-                    Button("Stile", systemImage: "slider.horizontal.3") { model.editSelection() }
-                        .accessibilityIdentifier("selectionShapeStyle")
+                if model.page?.tapes?.contains(where: { $0.id == id }) == true {
+                    Button("Stile scotch", systemImage: "rectangle.fill", action: study)
                 }
-                if model.selectionIncludesInk { HandwritingMenu(model: model) }
-                Menu {
-                    if hasSelection {
-                        Section {
-                            if selectedImage {
-                                Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }
-                            } else { SelectionEditButtons(model: model, includesCut: false) }
-                            if model.selectedIDs.count == 1, model.selectedShapes.isEmpty, model.selectedConnector == nil {
-                                Button("Modifica oggetto", systemImage: "pencil") { model.editSelection() }
-                            }
-                        }
-                        Menu("Dimensioni e rotazione") {
-                            Button("Ingrandisci 10%") { model.transformSelection(scale: 1.1) }
-                            Button("Riduci 10%") { model.transformSelection(scale: 1 / 1.1) }
-                            Button("Ruota a destra 15°") { model.transformSelection(degrees: 15) }
-                            Button("Ruota a sinistra 15°") { model.transformSelection(degrees: -15) }
-                        }
-                        if selectedImage {
-                            Button("Raddrizza immagine", systemImage: "viewfinder") { model.imageStraightenRequest += 1 }
-                            Button("Ruota immagine", systemImage: "rotate.right") { model.rotateSelectedImage() }
-                        }
-                        if model.selectedIDs.count == 1, let id = model.selectedObjectID {
-                            if model.page?.shapes?.contains(where: { $0.id == id }) == true {
-                                Button("Testo nella forma", systemImage: "textformat") { model.editDiagramLabel(id) }
-                                    .accessibilityIdentifier("selectionDiagramLabel")
-                            }
-                            if model.page?.tapes?.contains(where: { $0.id == id }) == true {
-                                Button("Stile scotch", systemImage: "rectangle.fill", action: study)
-                            }
-                            if let note = model.page?.texts.first(where: { $0.id == id }), let style = note.studyNote {
-                                Button(style.collapsed == true ? "Apri post-it" : "Richiudi post-it") { model.toggleStudyNote(id) }
-                                Button("Post-it del quaderno", action: study)
-                            }
-                        }
-                        Menu("Ordine e colore") {
-                            Button("Porta davanti") { model.arrangeSelection(front: true) }
-                            Button("Porta dietro") { model.arrangeSelection(front: false) }
-                            Button("Applica il colore corrente") { model.recolorSelection(InkColor(model.ink)) }
-                            if !model.selectedIDs.isEmpty { Button("Blocca oggetti") { model.lockSelection() } }
-                        }
-                        Menu("Usa la selezione") {
-                            Button("Chiedi alla Lente AI") { model.lensAskAboutSelection() }
-                            if model.selectionIncludesInk { Button("Converti in testo") { Task { await model.convertSelectionToText() } } }
-                            Button("Copia come immagine") { model.copySelectionImage() }
-                            Button("Condividi immagine") { model.selectionImageShareRequest += 1 }
-                        }
+                if let note = model.page?.texts.first(where: { $0.id == id }), let style = note.studyNote {
+                    Button(style.collapsed == true ? "Apri post-it" : "Richiudi post-it") { model.toggleStudyNote(id) }
+                    Button("Post-it del quaderno", action: study)
+                }
+            }
+            Menu("Ordine e colore") {
+                Button("Porta davanti") { model.arrangeSelection(front: true) }
+                Button("Porta dietro") { model.arrangeSelection(front: false) }
+                Button("Applica il colore corrente") { model.recolorSelection(InkColor(model.ink)) }
+                if !model.selectedIDs.isEmpty { Button("Blocca oggetti") { model.lockSelection() } }
+            }
+            Menu("Usa la selezione") {
+                Button("Chiedi alla Lente AI") { model.lensAskAboutSelection() }
+                if model.selectionIncludesInk { Button("Converti in testo") { Task { await model.convertSelectionToText() } } }
+                Button("Copia come immagine") { model.copySelectionImage() }
+                Button("Condividi immagine") { model.selectionImageShareRequest += 1 }
+            }
+        }
+        Section("Selezione") {
+            Toggle("Selezione multipla", isOn: $model.multiSelection)
+            Toggle("Seleziona con un rettangolo", isOn: Binding(get: { model.selectRectangle }, set: {
+                model.selectRectangle = $0; if $0 { model.selectFreehand = false }
+            }))
+            if model.page?.lockedObjects?.isEmpty == false { Button("Sblocca tutti gli oggetti") { model.unlockObjects() } }
+        }
+    }
+}
+
+/// Fit whole controls to the editor pane. In a narrow split or side popover
+/// the same commands move into the menu, keeping the canvas height unchanged.
+private struct SelectionActionStrip<All: View, Editing: View, Contextual: View, Options: View>: View {
+    let selectAll: All
+    let editing: Editing
+    let contextual: Contextual
+    let options: Options
+
+    private enum Density { case labels, compact, shortcuts, menu }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(.labels)
+            row(.compact)
+            row(.shortcuts)
+            row(.menu)
+        }
+        .buttonStyle(EditorIconButtonStyle())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("selectionActionsBar")
+    }
+
+    private func row(_ density: Density) -> some View {
+        let showsContext = density == .labels || density == .compact
+        return HStack(spacing: density == .labels ? 8 : 4) {
+            if showsContext { selectAll.labelStyle(.iconOnly) }
+            if density == .labels {
+                editing
+            } else if density != .menu {
+                editing.labelStyle(.iconOnly)
+            }
+            if showsContext { contextual }
+            Menu {
+                if !showsContext {
+                    Section {
+                        selectAll
+                        if density == .menu { editing }
+                        contextual
                     }
-                    Section("Selezione") {
-                        Toggle("Selezione multipla", isOn: $model.multiSelection)
-                        Toggle("Seleziona con un rettangolo", isOn: Binding(get: { model.selectRectangle }, set: {
-                            model.selectRectangle = $0; if $0 { model.selectFreehand = false }
-                        }))
-                        if model.page?.lockedObjects?.isEmpty == false { Button("Sblocca tutti gli oggetti") { model.unlockObjects() } }
-                    }
-                } label: { Label("Azioni", systemImage: "ellipsis.circle") }
-                    .accessibilityIdentifier("selectionMoreActions")
-            }.frame(minHeight: 44).padding(.horizontal, 16)
-        }.accessibilityIdentifier("selectionActionsScroll")
+                }
+                options
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "ellipsis.circle")
+                    if showsContext { Text("Azioni") }
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Azioni sulla selezione").help("Azioni sulla selezione")
+            .accessibilityIdentifier("selectionMoreActions")
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

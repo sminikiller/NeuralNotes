@@ -98,11 +98,24 @@ final class PDFStudyController: NSObject {
     @ObservationIgnored private var installingDocument = false
     @ObservationIgnored private var positioning = false
     @ObservationIgnored private var jumpObservation: NSKeyValueObservation?
+    @ObservationIgnored private var jumpResizeObservation: NSKeyValueObservation?
+    @ObservationIgnored private var jumpCaptureScheduled = false
     @ObservationIgnored private var jump: (y: CGFloat, viewport: CGSize, content: CGSize)?
 
     private func clearJump() {
         jumpObservation = nil
+        jumpResizeObservation = nil
         jump = nil
+    }
+    private func captureJumpAfterLayout() {
+        // PDFKit can change bounds and offset in the same layout pass.
+        guard !jumpCaptureScheduled else { return }
+        jumpCaptureScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.jumpCaptureScheduled = false
+            if self.jump != nil { self.capturePosition() }
+        }
     }
     private func rememberJump(in scroll: UIScrollView) {
         jump = (scroll.contentOffset.y, scroll.bounds.size, scroll.contentSize)
@@ -112,10 +125,15 @@ final class PDFStudyController: NSObject {
         jumpObservation = scroll.observe(\.contentOffset) { [weak self] scroll, _ in
             MainActor.assumeIsolated {
                 guard let self, let jump = self.jump, abs(scroll.contentOffset.y - jump.y) >= 0.5 else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.jump != nil else { return }
-                    self.capturePosition()
-                }
+                self.captureJumpAfterLayout()
+            }
+        }
+        // A shorter pane can lose its last visible slide without changing
+        // either the offset or PDFKit's centre page.
+        jumpResizeObservation = scroll.observe(\.bounds) { [weak self] scroll, _ in
+            MainActor.assumeIsolated {
+                guard let self, let jump = self.jump, scroll.bounds.size != jump.viewport else { return }
+                self.captureJumpAfterLayout()
             }
         }
     }
@@ -131,14 +149,15 @@ final class PDFStudyController: NSObject {
         if let jump, let scroll = StudySlideScrollPosition.scrollView(in: view) {
             // Keyboards and split-pane resizing can move the offset without
             // changing the visible destination. Keep the requested page then.
-            if (jump.viewport != scroll.bounds.size || jump.content != scroll.contentSize),
-               !scroll.isDragging, !scroll.isDecelerating,
-               let target = document.page(at: currentIndex),
-               view.bounds.intersects(view.convert(target.bounds(for: view.displayBox), from: target)) {
-                self.jump = (scroll.contentOffset.y, scroll.bounds.size, scroll.contentSize)
-                return
-            }
-            if abs(scroll.contentOffset.y - jump.y) < 0.5 { return }
+            if jump.viewport != scroll.bounds.size || jump.content != scroll.contentSize {
+                guard !view.bounds.isEmpty, !scroll.bounds.isEmpty else { return }
+                if !scroll.isDragging, !scroll.isDecelerating,
+                   let target = document.page(at: currentIndex),
+                   view.bounds.intersects(view.convert(target.bounds(for: view.displayBox), from: target)) {
+                    self.jump = (scroll.contentOffset.y, scroll.bounds.size, scroll.contentSize)
+                    return
+                }
+            } else if abs(scroll.contentOffset.y - jump.y) < 0.5 { return }
         }
         if jump != nil { clearJump() }
         recordPage(document.index(for: page))

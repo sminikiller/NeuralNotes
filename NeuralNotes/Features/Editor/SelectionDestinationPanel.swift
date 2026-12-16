@@ -6,11 +6,20 @@ struct MoveSelectionMenu: View {
     @Bindable var model: EditorViewModel
     @State private var showing = false
     var body: some View {
-        Button("Altra pagina", systemImage: "doc.badge.arrow.up") { showing = true }
-            .accessibilityLabel("Copia o sposta in un’altra pagina")
-            .accessibilityIdentifier("selectionTransfer")
+        SelectionTransferButton { showing = true }
             .disabled(model.selectedIDs.isEmpty && !model.selectionIncludesInk)
             .sheet(isPresented: $showing) { SelectionDestinationPanel(model: model) }
+    }
+}
+
+/// Keep the sheet on a stable parent when the button is inside a menu.
+struct SelectionTransferButton: View {
+    let open: () -> Void
+    var body: some View {
+        Button("Altra pagina", systemImage: "doc.badge.arrow.up", action: open)
+            .accessibilityLabel("Copia o sposta in un’altra pagina")
+            .accessibilityIdentifier("selectionTransfer")
+            .help("Copia o sposta in un’altra pagina")
     }
 }
 
@@ -53,7 +62,12 @@ struct SelectionDestinationPanel: View {
             }.padding(.vertical)
                 .searchable(text: $query, prompt: "Numero o titolo della pagina")
                 .navigationTitle("Destinazione della selezione")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annulla") { dismiss() }.disabled(busy) } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Annulla") { dismiss() }.disabled(busy)
+                            .accessibilityIdentifier("selectionTransferCancel")
+                    }
+                }
                 .interactiveDismissDisabled(busy)
                 .alert("Selezione non trasferita", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
                     Button("OK", role: .cancel) { model.error = nil }
