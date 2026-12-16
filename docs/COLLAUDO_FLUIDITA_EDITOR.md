@@ -30,6 +30,18 @@ Annota modello di iPad, versione di iPadOS, numero della build, modalità di ris
 | Foto e testo | Seleziona una foto rettangolare e ruotala a 90°, poi torna a 75°. Ripeti insieme a un testo formattato e trasferisci la selezione su un altro foglio. | La foto conserva le proporzioni, i caratteri mantengono lo stile e la striscia di trasferimento lascia il foglio nella stessa posizione. |
 | Esportazione | Esporta il PDF e ingrandisci la foto e i segni nello stesso punto della pagina originale. | La foto conserva il dettaglio disponibile e l’inchiostro resta sopra l’evidenziatore. |
 
+## Lettura affiancata mentre scrivi
+
+Per separare i tempi di conversione dalla fluidità di lettura, prova una volta con un PPTX appena aperto e una seconda volta riaprendo lo stesso file. Scegli una presentazione con una slide vuota tra due slide illustrate e una con oggetti animati. Ripeti i gesti con un PDF lungo che contenga testo selezionabile.
+
+| Prova | Gesto | Risultato da controllare |
+|---|---|---|
+| Due posizioni indipendenti | Rimani sul primo foglio del quaderno. Tocca il contatore del documento, digita **4** e premi **Vai**. Scrivi tre righe, chiudi con **×** e riapri. | Il foglio resta sul primo, il documento sulla quarta pagina o slide. Aprendo un altro quaderno si ritrova il riferimento scelto per quel quaderno. |
+| Scorrimento e penna | Scorri velocemente a destra e inizia a scrivere sul foglio mentre il documento rallenta. Ripeti con il foglio ingrandito sopra una foto e con la Lente aperta sotto il lettore. | Controlla se perdi l’inizio della parola, se il foglio salta o se le barre coprono la pagina. Segna il primo gesto che causa uno scatto. |
+| Ritaglio | Trascina da destra verso sinistra oltre il bordo tra due slide. Ripeti il ritaglio senza spostare il foglio. | La cornice si ferma sul bordo della prima slide. L’immagine entra nel foglio nella zona visibile, resta selezionata e, quando c’è spazio, lascia visibile il ritaglio precedente. **Annulla** rimuove solo l’ultimo. |
+| Evidenziazioni | Affianca un PDF importato. Seleziona un brano a cavallo di due pagine, evidenzialo, annulla e ripristina. Nascondi il livello con i segni. | Un gesto di annullamento toglie le due parti. I tratti della penna e lo zoom rimangono invariati. I segni del livello nascosto scompaiono anche nel lettore. |
+| PowerPoint | Apri una slide, alterna le due viste con **Mostra gli elementi delle animazioni** e riapri il pannello. Poi cerca una parola dell’ultima slide. | La modalità scelta e la posizione restano memorizzate. La slide vuota resta vuota. Confronta testi, colori e frecce con la corrispondente vista statica della presentazione originale. |
+
 ## Misura e riproduzione
 
 Ripeti ogni sequenza tre volte, distinguendo la prima apertura da quelle successive. Per misurare il ritardo alla punta, riprendi lateralmente con una seconda fotocamera che inquadri la Pencil e il display. Conta i fotogrammi fra il contatto e la comparsa del tratto. Moltiplica per 1.000 e dividi per i fotogrammi al secondo della ripresa. Confronta la mediana e la prova peggiore con la pagina vuota.
