@@ -96,44 +96,101 @@ final class PDFStudyController: NSObject {
     @ObservationIgnored var preparedExternal: (URL, PDFDocument)?
     @ObservationIgnored var didReadPage: ((String, Int) -> Void)?
     @ObservationIgnored private var installingDocument = false
-    @ObservationIgnored private var jumpOffset: CGFloat?
-    @objc private func pageChanged(_ notification: Notification) { capturePosition() }
-    func capturePosition() {
-        guard !installingDocument, let file, let view, (view as? ConceptPDFView)?.onReadyForNavigation == nil,
-              let page = view.currentPage, let document = view.document else { return }
-        // Several complete slides can fit at once. Preserve an explicit jump
-        // (including first/last) for as long as the reader has not moved.
-        if let jumpOffset, let scroll = StudySlideScrollPosition.scrollView(in: view),
-           abs(scroll.contentOffset.y - jumpOffset) < 0.5 { return }
-        jumpOffset = nil
-        let index = document.index(for: page)
-        if index >= 0 && index < document.pageCount {
-            if currentIndex != index { currentIndex = index; didReadPage?(file, index) }
+    @ObservationIgnored private var positioning = false
+    @ObservationIgnored private var jumpObservation: NSKeyValueObservation?
+    @ObservationIgnored private var jump: (y: CGFloat, viewport: CGSize, content: CGSize)?
+
+    private func clearJump() {
+        jumpObservation = nil
+        jump = nil
+    }
+    private func rememberJump(in scroll: UIScrollView) {
+        jump = (scroll.contentOffset.y, scroll.bounds.size, scroll.contentSize)
+        // The centre page can remain unchanged as the user scrolls away from
+        // a result. Observe only until the first movement, then PDFKit's page
+        // notifications take over. Never replace PDFKit's scroll delegate.
+        jumpObservation = scroll.observe(\.contentOffset) { [weak self] scroll, _ in
+            MainActor.assumeIsolated {
+                guard let self, let jump = self.jump, abs(scroll.contentOffset.y - jump.y) >= 0.5 else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.jump != nil else { return }
+                    self.capturePosition()
+                }
+            }
         }
     }
-    func go(to index: Int) {
-        guard index >= 0, index < pageCount, let view, let page = view.document?.page(at: index) else { return }
-        (view as? ConceptPDFView)?.onReadyForNavigation = nil
-        jumpOffset = nil
-        // A short slide can already be partially visible. Centre it rather
-        // than relying on PDFKit to reveal just the nearest edge.
-        if let reader = view as? ConceptPDFView, let scroll = StudySlideScrollPosition.scrollView(in: reader),
-           !scroll.bounds.isEmpty, scroll.contentSize.height > scroll.bounds.height {
-            let frame = reader.convert(page.bounds(for: reader.displayBox), from: page)
-            let top = -scroll.adjustedContentInset.top
-            let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-            let dy = frame.minY - reader.bounds.minY - max(0, reader.bounds.height - frame.height) / 2
-            let offset = min(bottom, max(top, scroll.contentOffset.y + dy))
-            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
-            jumpOffset = scroll.contentOffset.y
-            if currentIndex != index, let file {
-                currentIndex = index
-                didReadPage?(file, index)
+    private func recordPage(_ index: Int) {
+        guard index >= 0, index < pageCount, index != currentIndex, let file else { return }
+        currentIndex = index
+        didReadPage?(file, index)
+    }
+    @objc private func pageChanged(_ notification: Notification) { capturePosition() }
+    func capturePosition() {
+        guard !installingDocument, !positioning, let view, (view as? ConceptPDFView)?.onReadyForNavigation == nil,
+              let page = view.currentPage, let document = view.document else { return }
+        if let jump, let scroll = StudySlideScrollPosition.scrollView(in: view) {
+            // Keyboards and split-pane resizing can move the offset without
+            // changing the visible destination. Keep the requested page then.
+            if (jump.viewport != scroll.bounds.size || jump.content != scroll.contentSize),
+               !scroll.isDragging, !scroll.isDecelerating,
+               let target = document.page(at: currentIndex),
+               view.bounds.intersects(view.convert(target.bounds(for: view.displayBox), from: target)) {
+                self.jump = (scroll.contentOffset.y, scroll.bounds.size, scroll.contentSize)
+                return
             }
-        } else {
-            view.go(to: page)
+            if abs(scroll.contentOffset.y - jump.y) < 0.5 { return }
         }
-        capturePosition()
+        if jump != nil { clearJump() }
+        recordPage(document.index(for: page))
+    }
+    func go(to index: Int) {
+        guard index >= 0, index < pageCount, let page = view?.document?.page(at: index) else { return }
+        navigate(to: page, index: index)
+    }
+    func openOutline(_ destination: PDFDestination) {
+        guard let view, let document = view.document, let page = destination.page, page.document === document else { return }
+        if (view as? ConceptPDFView)?.slideScroll != nil {
+            // Generated PowerPoint outlines always address a whole slide.
+            go(to: document.index(for: page))
+        } else {
+            // Real PDFs can specify a zoom and a point partway down the page.
+            clearJump()
+            view.go(to: destination)
+        }
+    }
+    private func navigate(to page: PDFPage, index: Int, match: PDFSelection? = nil) {
+        guard let view else { return }
+        (view as? ConceptPDFView)?.onReadyForNavigation = nil
+        clearJump()
+        guard let reader = view as? ConceptPDFView, let scroll = StudySlideScrollPosition.scrollView(in: reader),
+              !scroll.bounds.isEmpty, scroll.contentSize.height > 0 else {
+            if let match { view.go(to: match) } else { view.go(to: page) }
+            capturePosition()
+            return
+        }
+        let frame = reader.convert(page.bounds(for: reader.displayBox), from: page)
+        let insets = scroll.adjustedContentInset
+        let bottom = max(-insets.top, scroll.contentSize.height - scroll.bounds.height + insets.bottom)
+        var offset = scroll.contentOffset
+        // Centre short slides, align tall pages to their top. For a search
+        // result reveal the actual line, including at a horizontal zoom.
+        var dy = frame.minY - reader.bounds.minY - max(0, reader.bounds.height - frame.height) / 2
+        if let match {
+            let box = reader.convert(match.bounds(for: page), from: page)
+            if !box.isEmpty, box.midX.isFinite, box.midY.isFinite {
+                dy = box.midY - reader.bounds.midY
+                if box.minX < reader.bounds.minX + 8 || box.maxX > reader.bounds.maxX - 8 {
+                    let right = max(-insets.left, scroll.contentSize.width - scroll.bounds.width + insets.right)
+                    offset.x = min(right, max(-insets.left, offset.x + box.midX - reader.bounds.midX))
+                }
+            }
+        }
+        offset.y = min(bottom, max(-insets.top, offset.y + dy))
+        positioning = true
+        scroll.setContentOffset(offset, animated: false)
+        positioning = false
+        rememberJump(in: scroll)
+        recordPage(index)
     }
     func attach(_ view: PDFView) {
         guard self.view !== view || observer == nil else { return }
@@ -266,6 +323,7 @@ final class PDFStudyController: NSObject {
     }
     func detach() {
         capturePosition()
+        clearJump()
         (view as? ConceptPDFView)?.onReadyForNavigation = nil
         NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: view)
         if let observer { NotificationCenter.default.removeObserver(observer) }; observer = nil
@@ -334,9 +392,12 @@ final class PDFStudyController: NSObject {
         }
         matchIndex = index
         let selection = matches[index]
-        view.setCurrentSelection(selection, animate: true)
+        view.setCurrentSelection(selection, animate: false)
         searchSelection = view.currentSelection
-        view.go(to: selection)
+        guard let page = selection.pages.first, page.document === document else { return }
+        let pageIndex = document.index(for: page)
+        guard (0..<pageCount).contains(pageIndex) else { return }
+        navigate(to: page, index: pageIndex, match: selection)
     }
     @objc private func found(_ notification: Notification) {
         guard finding, let document = notification.object as? PDFDocument, document === searchedDocument,
@@ -385,7 +446,8 @@ final class PDFStudyController: NSObject {
         installingDocument = true
         defer { installingDocument = false; capturePosition() }
         stopSearch()
-        jumpOffset = nil
+        clearJump()
+        (view as? ConceptPDFView)?.onReadyForNavigation = nil
         self.file = file; references = [:]; indexedRevision = nil; indexedActiveID = nil
         if let preparedExternal, external == preparedExternal.0 { view.document = preparedExternal.1 }
         else { view.document = PDFDocument(url: external ?? package.appendingPathComponent(file)) }
@@ -400,16 +462,16 @@ final class PDFStudyController: NSObject {
             for i in 0..<node.numberOfChildren { if let child = node.child(at: i) { visit(child, level: level + 1) } }
         }
         if let root = view.document?.outlineRoot { visit(root, level: -1) }
-        if let reader = view as? ConceptPDFView, reader.bounds.isEmpty, currentIndex > 0 {
-            // SwiftUI creates PDFView before assigning its first usable size.
-            // Ignore PDFKit's temporary page-one notification until layout.
+        if let reader = view as? ConceptPDFView, reader.bounds.isEmpty, pageCount > 0 {
+            // Even the first page needs an explicit destination. PDFKit can
+            // report page two as the centre of a narrow reader at first layout.
             let destination = currentIndex
             reader.onReadyForNavigation = { [weak self, weak reader] in
                 guard let self, let reader, self.view === reader else { return }
                 self.go(to: destination)
             }
             reader.setNeedsLayout()
-        } else if currentIndex > 0 {
+        } else if currentIndex > 0 || (view is ConceptPDFView && pageCount > 0) {
             go(to: currentIndex)
         }
         scheduleSearch()
@@ -779,7 +841,7 @@ struct PDFStudyPanel: View {
                 Menu {
                     Button("Seleziona con la Lente", systemImage: "sparkle.magnifyingglass") { clipping = false; conceptMode = true }
                     Menu("Indice", systemImage: "list.bullet.indent") {
-                        ForEach(controller.outline) { item in Button(item.label) { controller.view?.go(to: item.destination) } }
+                        ForEach(controller.outline) { item in Button(item.label) { controller.openOutline(item.destination) } }
                     }.disabled(controller.outline.isEmpty)
                     Button("Adatta alla larghezza", systemImage: "arrow.left.and.right") { controller.view?.autoScales = true }
                     if externalURL?.pathExtension.lowercased() == "pptx" {

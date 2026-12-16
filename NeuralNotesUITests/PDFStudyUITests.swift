@@ -88,6 +88,12 @@ final class PDFStudyUITests: XCTestCase {
             XCTAssertTrue(counter.waitForExistence(timeout: 25), "Missing exact sidebar result count: \(value)")
         }
 
+        @MainActor func expectPage(_ page: Int) {
+            let displayed = NSPredicate(format: "identifier == %@ AND value == %@", "studyPageCounter", "\(page) di 6")
+            XCTAssertTrue(app.buttons.matching(displayed).firstMatch.waitForExistence(timeout: 25),
+                          "The reading position should follow the selected result on page \(page)")
+        }
+
         // The fixture has one occurrence on each of six pages. Counting matches
         // alone must not select one or make the first tap skip page one.
         query.tap()
@@ -101,13 +107,17 @@ final class PDFStudyUITests: XCTestCase {
         }
         next.tap()
         expectCounter("1/6")
+        expectPage(1)
         XCTAssertTrue(insert.waitForExistence(timeout: 5), "PDFKit must select the actual text")
         next.tap()
         expectCounter("2/6")
+        expectPage(2)
         previous.tap()
         expectCounter("1/6")
+        expectPage(1)
         previous.tap()
         expectCounter("6/6")
+        expectPage(6)
 
         query.tap()
         query.typeText("zzzz")
@@ -127,11 +137,19 @@ final class PDFStudyUITests: XCTestCase {
         expectCounter("6")
         query.typeText("\n")
         expectCounter("1/6")
+        expectPage(1)
         XCTAssertTrue(insert.waitForExistence(timeout: 5))
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "sidebar-PDF-search-first-of-six"
         shot.lifetime = .keepAlways
         add(shot)
+
+        app.buttons["closeStudyInspector"].tap()
+        let counter = app.buttons["studyPageCounter"]
+        wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: counter)], timeout: 10)
+        app.buttons["editorSidePDF"].tap()
+        expectPage(1)
+        XCTAssertFalse(insert.exists)
     }
 
     @MainActor func testPageScrubberStillNavigatesOnReleaseWithCompactFooter() {

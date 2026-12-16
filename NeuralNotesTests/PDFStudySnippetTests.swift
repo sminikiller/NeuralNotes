@@ -84,6 +84,7 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(pdf.pageCount, 13)
         XCTAssertTrue(pdf.page(at: 12)?.string?.contains("Tredicesima slide") == true)
         let view = ConceptPDFView(frame: .zero)
+        view.slideScroll = StudySlideScrollPosition()
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical
         view.autoScales = true
@@ -101,6 +102,20 @@ final class PDFStudySnippetTests: XCTestCase {
         let found = displayed.findString("Tredicesima", withOptions: .caseInsensitive)
         let match = try XCTUnwrap(found.first?.pages.first)
         XCTAssertEqual(displayed.index(for: match), 12)
+        // The narrow reader shows several slides at each end of the deck.
+        // Neither the outline nor the search should report the centre neighbour.
+        controller.openOutline(try XCTUnwrap(controller.outline.first?.destination))
+        controller.capturePosition()
+        XCTAssertEqual(controller.currentIndex, 0)
+        controller.submitSearch("Tredicesima")
+        let deadline = Date().addingTimeInterval(10)
+        while controller.finding && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(controller.finding)
+        XCTAssertEqual(controller.matchIndex, 0)
+        XCTAssertTrue(view.currentSelection?.pages.first === match)
+        controller.capturePosition()
+        XCTAssertEqual(controller.currentIndex, 12)
+        XCTAssertTrue(view.bounds.intersects(view.convert(match.bounds(for: view.displayBox), from: match)))
         let slide = try XCTUnwrap(match.pageRef)
         let request = try XCTUnwrap(PDFSnippetRequest.make(url: cache, index: 12, page: slide,
             selection: CGRect(x: 496, y: 333, width: 8, height: 8)))
@@ -246,6 +261,63 @@ final class PDFStudySnippetTests: XCTestCase {
         ancestor = pdf.documentView?.superview
         while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
         XCTAssertTrue(try XCTUnwrap(ancestor as? UIScrollView).showsVerticalScrollIndicator)
+    }
+
+    @MainActor func testSideSearchTracksThePageNotTheMatchNumberAndReleasesItOnScroll() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 300)).writePDF(to: url) { context in
+            for index in 0..<6 {
+                context.beginPage()
+                if index == 3 {
+                    let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14)]
+                    ("Termine" as NSString).draw(at: CGPoint(x: 12, y: 22), withAttributes: style)
+                    ("Termine" as NSString).draw(at: CGPoint(x: 320, y: 246), withAttributes: style)
+                }
+            }
+        }
+        let view = ConceptPDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 760))
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.autoScales = true
+        let controller = PDFStudyController()
+        var saved: Int?
+        controller.didReadPage = { _, index in saved = index }
+        controller.attach(view)
+        defer { controller.detach() }
+        controller.load(file: url.lastPathComponent, package: url.deletingLastPathComponent(), index: 0)
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        let document = try XCTUnwrap(view.document)
+        let page = try XCTUnwrap(document.page(at: 3))
+        controller.submitSearch("Termine")
+        let deadline = Date().addingTimeInterval(10)
+        while controller.finding && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(controller.finding)
+        XCTAssertEqual(controller.matches.count, 2)
+        XCTAssertEqual(controller.matchIndex, 0)
+        controller.capturePosition()
+        XCTAssertEqual(controller.currentIndex, 3)
+        XCTAssertEqual(saved, 3)
+
+        view.scaleFactor = 2
+        view.layoutIfNeeded()
+        controller.showMatch(.next)
+        let selected = try XCTUnwrap(view.currentSelection)
+        XCTAssertEqual(controller.matchIndex, 1)
+        XCTAssertTrue(selected.pages.first === page)
+        XCTAssertTrue(view.bounds.contains(view.convert(selected.bounds(for: page), from: page)))
+        controller.capturePosition()
+        XCTAssertEqual(controller.currentIndex, 3)
+        XCTAssertEqual(saved, 3)
+
+        let scroll = try XCTUnwrap(StudySlideScrollPosition.scrollView(in: view))
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top), animated: false)
+        view.layoutIfNeeded()
+        controller.capturePosition()
+        let visible = document.index(for: try XCTUnwrap(view.currentPage))
+        XCTAssertNotEqual(visible, 3)
+        XCTAssertEqual(controller.currentIndex, visible)
+        XCTAssertEqual(saved, visible)
     }
 
     @MainActor func testSidePDFResumesOnSavedPageUsingANewController() throws {
