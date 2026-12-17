@@ -35,9 +35,9 @@ final class DiagramUITests: XCTestCase {
         let top = app.buttons["diagramCreate-0"], bottom = app.buttons["diagramCreate-2"]
         XCTAssertTrue(top.exists); XCTAssertTrue(bottom.exists)
         let center = app.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: top.frame.midX, dy: (top.frame.midY + bottom.frame.midY) / 2))
-        app.buttons["editorUndo"].tap()
+        app.buttons["quickUndo"].tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "5 blocchi, 4 collegamenti"), object: summary)], timeout: 8)
-        app.buttons["editorRedo"].tap()
+        app.buttons["quickRedo"].tap()
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "6 blocchi, 5 collegamenti"), object: summary)], timeout: 8)
         // Use the empty interior of the selected unfilled rectangle. It must
         // open its label rather than fitting/zooming the whole page.

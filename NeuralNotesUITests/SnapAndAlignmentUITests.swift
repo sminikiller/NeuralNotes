@@ -23,10 +23,10 @@ final class SnapAndAlignmentUITests: XCTestCase {
         XCTAssertTrue(alignment.waitForExistence(timeout: 5))
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: alignment)], timeout: 8)
         alignment.tap(); app.buttons["Allinea in alto"].tap()
-        let undo = app.buttons["editorUndo"]
+        let undo = app.buttons["quickUndo"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)], timeout: 8)
         undo.tap()
-        let redo = app.buttons["editorRedo"]
+        let redo = app.buttons["quickRedo"]
         wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: redo)], timeout: 8); redo.tap()
         let workspace = app.buttons["editorWorkspace"], toolbar = app.scrollViews["editorToolbarScroll"]
         for _ in 0..<4 where !workspace.isHittable { toolbar.swipeLeft() }
