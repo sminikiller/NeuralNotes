@@ -215,25 +215,28 @@ public struct FeatureGuide: Identifiable, Sendable {
             "Scegli PDF per sfondi, testo, immagini e inchiostro vettoriale. Il backup nativo conserva anche i dati modificabili.",
             "Salva in File e verifica la copia. Importare un backup manuale crea una nuova identità; la sincronizzazione conserva quella originale." ]),
         .init("record", .audio, "Registra una lezione lunga", "mic", "Segmenti, pause e indicatore sempre visibile.", [
-            "Apri Audio e avvia la registrazione concedendo il permesso microfono. Il timer REC rimane visibile in alto anche in Solo foglio; toccalo per tornare ad Audio.",
-            "Scrivi durante la lezione; usa Pausa e Riprendi. Nella build firmata il modo audio background permette di proseguire in standby, salvo interruzioni del sistema.",
-            "Premi Stop e verifica la sessione. Playground e simulatore non sostituiscono prove fisiche di più ore, standby e interruzioni." ]),
+            "Apri Audio → Nuova registrazione e consenti l’uso del microfono. Tocca il timer REC per tornare ad Audio anche in Solo foglio. Per cambiare finestra di registrazione metti prima in pausa quella attiva.",
+            "Tocca Segna questo momento per ricordare un passaggio. Per interrompere la lezione e continuarla nello stesso file di appunti usa Pausa e Riprendi registrazione.",
+            "Tocca Termina e salva. Riascolta il tratto prima e dopo la pausa. Per una lezione lunga fai prima una prova con lo schermo bloccato sul tuo iPad, perché il sistema può interrompere l’audio." ]),
         .init("audio-link", .audio, "Collega appunti e audio", "waveform.path", "Torna al momento della lezione dal tratto scritto.", [
             "Avvia la registrazione e prendi appunti: il quaderno conserva i riferimenti temporali disponibili.",
             "Scegli Collegamento audio e tocca un tratto associato per raggiungere quel momento.",
-            "Dai controlli di ascolto usa −15 s e +15 s per riascoltare il contesto. Le pause non sono tempo di parlato." ], tools: [.audioLink]),
+            "Trascina il cursore di ascolto o usa −15 s e +15 s per riascoltare il contesto. Tocca Segnalibro qui per segnare il punto ascoltato. Un tocco sul nome del segnalibro riporta a quel punto." ], tools: [.audioLink]),
         .init("audio-import", .audio, "Importa registrazioni da iPhone", "waveform.badge.plus", "Trascrivi audio registrato su altri dispositivi.", [
             "Esporta da Memo Vocali o dall’app usata su iPhone e salva l’audio in File.",
-            "Nel pannello Audio scegli Importa registrazione e seleziona un formato supportato.",
+            "Nel pannello Audio scegli Importa audio da File e seleziona la registrazione. Al termine la trovi in Recenti anche se prima stavi consultando l’Archivio.",
             "Attendi l’importazione, controlla durata e riproduzione, poi avvia la trascrizione. L’audio viene copiato nel quaderno." ]),
         .init("transcript", .audio, "Trascrivi e correggi il testo", "text.bubble", "Finestre audio, risultati parziali e titoli.", [
             "Dal pannello Audio seleziona una sessione e avvia Trascrivi. Gli audio lunghi sono elaborati a finestre e i risultati completati vengono salvati.",
-            "Apri la trascrizione salvata; usa Rinomina e Correggi per titolo e testo, senza avviare l’esportazione.",
+            "Con Pausa trascrizione puoi fermarti e con Riprendi trascrizione recuperare i blocchi mancanti. Puoi usare Prova il primo blocco per controllare se il parlato è riconoscibile.",
+            "Tocca Visualizza trascrizione per leggere il testo. Da Rinomina / correggi puoi modificare il titolo e correggere un minuto alla volta. Se riprendi una trascrizione parziale, i nuovi passaggi si aggiungono alle correzioni.",
             "Scegli Esporta testo per un file con riferimenti temporali. Se il riconoscimento non è disponibile verifica permessi, lingua e stato nell’app." ]),
         .init("audio-storage", .audio, "Esporta, comprimi e organizza audio", "archivebox", "Riduci lo spazio delle registrazioni concluse.", [
-            "Nel pannello Audio rinomina le sessioni, ascoltale ed esporta audio e trascrizioni in File.",
+            "In Audio scegli Recenti, Archivio o Cestino. Cerca per titolo, nome del segnalibro o parole della trascrizione. Il filtro rimane attivo quando cambi raccolta.",
+            "Quando compare Ascolta da, toccalo per sentire il primo passaggio trovato. Per ascoltare una registrazione nel Cestino, prima tocca Ripristina registrazione.",
+            "Apri Organizza registrazione per archiviare una lezione o spostarla nel Cestino. Per riportare una lezione dall’Archivio a Recenti usa Sposta nei recenti.",
             "Da Spazio e archiviazione scegli Comprimi registrazioni per convertire PCM conclusi in AAC, quando non sono in uso.",
-            "La conversione verifica durata e tempi prima di rimuovere il PCM. Elimina le sessioni inutili dal menu dopo aver conservato gli export." ]),
+            "La conversione verifica durata e tempi prima di rimuovere il PCM. Per salvare una copia in File scegli Esporta audio e trascrizione." ]),
         .init("search", .study, "Ricerca e OCR", "magnifyingglass", "Trova testo e rendi ricercabile la grafia.", [
             "Apri Azioni → Documento → Cerca nel documento o premi ⌘F. Puoi cercare anche una sola cifra. In Contenuto scegli Testo, PDF, Grafia e OCR, Audio o Glossario. Il filtro compare durante la ricerca testuale.",
             "Per cercare in più quaderni usa ⌘⇧F o la ricerca dalla libreria e scrivi almeno due caratteri. Puoi limitare i risultati alla cartella aperta e alle sottocartelle.",

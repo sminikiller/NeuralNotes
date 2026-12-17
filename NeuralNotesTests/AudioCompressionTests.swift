@@ -4,6 +4,234 @@ import NeuralNotesCore
 @testable import NeuralNotes
 
 final class AudioCompressionTests: XCTestCase {
+    @MainActor private final class TestRecorder: AudioRecordingDevice {
+        let url: URL
+        let starts: Bool
+        var currentTime: TimeInterval = 0
+        var isRecording = false
+        var recordCalls = 0
+        var onPrepare: (() -> Void)?
+
+        init(url: URL, starts: Bool) { self.url = url; self.starts = starts }
+        func prepareToRecord() -> Bool { onPrepare?(); return true }
+        func record() -> Bool { recordCalls += 1; isRecording = starts; return starts }
+        func stop() { isRecording = false; currentTime = 0 }
+    }
+
+    @MainActor private func recordingWorkspace(_ root: URL) throws -> DocumentWorkspace {
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        return DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+    }
+
+    @MainActor func testFailedMicStartAndResumeRollBackReservationsWithoutLosingPriorAudio() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root)
+        let audio = AudioController(workspace: workspace)
+        var devices: [TestRecorder] = []
+        audio.recorderFactory = { url in
+            // Alternate rejected and successful starts. The fixture CAF has
+            // real frames so the interruption path can recover its exact time.
+            let device = TestRecorder(url: url, starts: !devices.count.isMultiple(of: 2))
+            if device.starts { try self.writePCM(url) } else { try Data().write(to: url) }
+            devices.append(device)
+            return device
+        }
+        await audio.start()
+        let rejected = try XCTUnwrap(devices.first)
+        XCTAssertEqual(rejected.recordCalls, 1)
+        XCTAssertNotNil(audio.error); XCTAssertNil(audio.active); XCTAssertFalse(audio.transitioning)
+        XCTAssertFalse(audio.recording); XCTAssertFalse(audio.paused)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rejected.url.path))
+        let empty = try await workspace.catalog()
+        XCTAssertTrue(empty.sessions.isEmpty)
+        let recoveryAfterStart = try await workspace.catalogRecoveryStatus()
+        XCTAssertTrue(recoveryAfterStart.canRestore)
+
+        await audio.start()
+        XCTAssertTrue(audio.recording); XCTAssertNil(audio.error)
+        let first = try XCTUnwrap(devices.last)
+        first.currentTime = 3.25
+        await audio.pause()
+        let before = try XCTUnwrap(audio.active)
+        let bytes = try Data(contentsOf: first.url)
+        await audio.start()
+        XCTAssertNotNil(audio.error); XCTAssertTrue(audio.paused); XCTAssertFalse(audio.recording)
+        let restored = try XCTUnwrap(audio.active)
+        XCTAssertEqual(restored.id, before.id)
+        XCTAssertEqual(restored.segments, before.segments)
+        XCTAssertEqual(restored.revision, (before.revision ?? 0) + 2)
+        XCTAssertEqual(restored.state, "paused")
+        XCTAssertEqual(try Data(contentsOf: first.url), bytes)
+        let saved = try await workspace.catalog()
+        XCTAssertEqual(saved.sessions.count, 1)
+        XCTAssertEqual(saved.sessions.first?.revision, restored.revision)
+        XCTAssertEqual(saved.sessions.first?.segments, before.segments)
+        let recoveryAfterResume = try await workspace.catalogRecoveryStatus()
+        XCTAssertTrue(recoveryAfterResume.canRestore)
+
+        await audio.start()
+        let current = try XCTUnwrap(devices.last)
+        XCTAssertTrue(current.isRecording); XCTAssertNil(audio.error)
+        await audio.recordingStopped(ObjectIdentifier(first), reason: "Errore precedente", message: "Callback precedente")
+        XCTAssertTrue(current.isRecording); XCTAssertTrue(audio.recording); XCTAssertNil(audio.error)
+        current.currentTime = 1
+        await audio.checkpointRecording()
+        XCTAssertEqual(try XCTUnwrap(audio.recordingAnchor?.1), 4.25, accuracy: 0.001)
+        current.stop()
+        await audio.refreshRecordingAfterForeground()
+        XCTAssertTrue(audio.paused); XCTAssertFalse(audio.recording)
+        XCTAssertEqual(audio.active?.segments.map(\.start), [0, 3.25])
+        XCTAssertEqual(audio.elapsed, 6.5, accuracy: 0.001)
+        await audio.finish()
+        await audio.compressionTask?.value
+        let finished = try await workspace.catalog()
+        XCTAssertEqual(finished.sessions.count, 1)
+        XCTAssertEqual(finished.sessions.first?.state, "finished")
+        XCTAssertEqual(finished.sessions.first?.duration, 6.5)
+        XCTAssertNil(audio.active); XCTAssertFalse(audio.paused)
+        await audio.close()
+    }
+
+    @MainActor func testOtherWindowCannotStealDeviceAndBookmarksOnlyUseTheirOwnTimeline() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root.appendingPathComponent("left"))
+        let other = try recordingWorkspace(root.appendingPathComponent("right"))
+        let audio = AudioController(workspace: workspace), second = AudioController(workspace: other)
+        var finished = AudioSession(title: "Conclusa")
+        let path = "audio/other.caf"
+        try writePCM(try await workspace.url(path))
+        var part = AudioTimelineSegment(file: path, start: 0, hostStart: 0)
+        part.duration = 3.25; finished.segments = [part]; finished.state = "finished"
+        try await workspace.saveSession(finished)
+        await audio.load()
+        let before = try XCTUnwrap(audio.sessions.first)
+        audio.recorderFactory = { url in
+            let device = TestRecorder(url: url, starts: true)
+            device.currentTime = 90
+            return device
+        }
+        var starts = 0
+        second.recorderFactory = { url in
+            starts += 1
+            return TestRecorder(url: url, starts: true)
+        }
+        await audio.start()
+        let id = try XCTUnwrap(audio.active?.id)
+        await second.start()
+        XCTAssertTrue(audio.recording)
+        XCTAssertEqual(starts, 0)
+        XCTAssertFalse(second.recording)
+        XCTAssertTrue(second.error?.contains("altra finestra") == true)
+        XCTAssertFalse(audio.canEditBookmarks(finished.id))
+        await audio.addBookmark(sessionID: finished.id)
+        await audio.addBookmark(title: "In diretta")
+        let catalog = try await workspace.catalog()
+        XCTAssertEqual(catalog.sessions.first { $0.id == before.id }, before)
+        XCTAssertEqual(catalog.sessions.first { $0.id == id }?.bookmarks?.first?.seconds, 90)
+        await audio.pause()
+        await second.start()
+        XCTAssertTrue(second.recording)
+        XCTAssertEqual(starts, 1)
+        audio.playingSessionID = id
+        audio.playback = 7
+        await audio.addBookmark(sessionID: id, title: "Riascolto")
+        XCTAssertEqual(audio.active?.bookmarks?.map(\.seconds), [90, 7])
+        let bookmark = try XCTUnwrap(audio.active?.bookmarks?.last)
+        await audio.renameBookmark(bookmark.id, sessionID: id, title: "Esempio")
+        XCTAssertEqual(audio.active?.bookmarks?.last?.title, "Esempio")
+        await audio.close()
+        XCTAssertTrue(second.recording)
+        await second.close()
+        let saved = try await workspace.catalog()
+        XCTAssertEqual(saved.sessions.first { $0.id == id }?.bookmarks?.last?.seconds, 7)
+        XCTAssertEqual(saved.sessions.first { $0.id == before.id }, before)
+    }
+
+    @MainActor func testRecoveryDiscardsOnlyEmptyInitialAttemptAndKeepsUnreadableMedia() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root)
+        var entry = AudioSession(title: "Interrotta")
+        entry.state = "recording"; entry.revision = 1
+        let file = "audio/attempt.caf"
+        let url = try await workspace.url(file)
+        try Data().write(to: url)
+        entry.segments = [AudioTimelineSegment(file: file, start: 0, hostStart: 0)]
+        try await workspace.saveSession(entry)
+        do {
+            _ = try await workspace.rollBackEmptyRecording(entry.id, file: file, expectedRevision: 2)
+            XCTFail("La revisione non coincide")
+        } catch WorkspaceFailure.staleRevision { }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        let audio = AudioController(workspace: workspace)
+        await audio.load()
+        XCTAssertNil(audio.active); XCTAssertTrue(audio.sessions.isEmpty)
+        let bytes = Data("CAF interrotto".utf8)
+        audio.recorderFactory = { url in
+            try bytes.write(to: url)
+            return TestRecorder(url: url, starts: false)
+        }
+        await audio.start()
+        XCTAssertTrue(audio.paused)
+        let saved = try await workspace.catalog()
+        let segment = try XCTUnwrap(saved.sessions.first?.segments.first)
+        let preserved = try await workspace.url(segment.file)
+        XCTAssertEqual(try Data(contentsOf: preserved), bytes)
+        XCTAssertEqual(segment.endReason, "Avvio interrotto")
+        await audio.close()
+    }
+
+    @MainActor func testInterruptionWhilePreparingNeverStartsTheMicrophone() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root)
+        let audio = AudioController(workspace: workspace)
+        var pending: TestRecorder?
+        audio.recorderFactory = { url in
+            let device = TestRecorder(url: url, starts: true)
+            try Data().write(to: url)
+            device.onPrepare = {
+                NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+                    userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+            }
+            pending = device
+            return device
+        }
+        await audio.start()
+        XCTAssertEqual(pending?.recordCalls, 0)
+        XCTAssertNil(audio.active); XCTAssertFalse(audio.recording); XCTAssertNotNil(audio.error)
+        let catalog = try await workspace.catalog()
+        XCTAssertTrue(catalog.sessions.isEmpty)
+        await audio.close()
+    }
+
+    @MainActor func testInterruptedRecordingReloadUsesFinalFramesAndSkipsEmptyReservation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root)
+        let valid = "audio/valid.caf", empty = "audio/empty.caf"
+        let source = try await workspace.url(valid), placeholder = try await workspace.url(empty)
+        try writePCM(source); try Data().write(to: placeholder)
+        var entry = AudioSession(title: "Interrotta")
+        entry.state = "recording"; entry.revision = 8
+        var first = AudioTimelineSegment(file: valid, start: 0, hostStart: 0)
+        first.duration = 1
+        entry.segments = [first, AudioTimelineSegment(file: empty, start: 1, hostStart: 0)]
+        try await workspace.saveSession(entry)
+        let audio = AudioController(workspace: workspace)
+        await audio.load()
+        XCTAssertFalse(audio.recording); XCTAssertTrue(audio.paused)
+        XCTAssertEqual(audio.elapsed, 3.25, accuracy: 0.001)
+        let catalog = try await workspace.catalog()
+        XCTAssertEqual(catalog.sessions.first?.segments.map(\.file), [valid])
+        XCTAssertEqual(catalog.sessions.first?.revision, 9)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        await audio.close()
+    }
+
     func testSyntheticPCMConvertsToAACAndReadsFirstEndAndPartialBuffers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

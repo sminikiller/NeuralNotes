@@ -25,6 +25,54 @@ final class AudioActionsUITests: XCTestCase {
         let audio = app.buttons["editorAudio"]; XCTAssertTrue(audio.waitForExistence(timeout: 5)); audio.tap()
     }
     @MainActor
+    func testSearchTranscriptPlaysTheMatchingPhraseAndRespectsCollections() {
+        let app = XCUIApplication()
+        openAudio(app)
+        let field = app.searchFields.matching(NSPredicate(
+            format: "placeholderValue == %@", "Lezioni, segnalibri e trascrizioni")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("esportare\n")
+        let play = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "audioMatch-")).firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 6))
+        XCTAssertEqual(play.label, "Ascolta da 00:00:04")
+        let match = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "audioMatchText-")).firstMatch
+        XCTAssertEqual(match.label, "Testo da esportare")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "audio-lesson-match"
+        capture.lifetime = .keepAlways
+        add(capture)
+        play.tap()
+        let stop = app.buttons["audioStopPlayback"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        let slider = app.sliders["audioPlaybackPosition"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5))
+        XCTAssertTrue(slider.isHittable)
+        let position = playbackSeconds(app.staticTexts["audioPlaybackClock"])
+        XCTAssertGreaterThanOrEqual(position, 4)
+        XCTAssertLessThan(position, 40)
+        let playback = XCTAttachment(screenshot: app.screenshot())
+        playback.name = "audio-lesson-playback"
+        playback.lifetime = .keepAlways
+        add(playback)
+        let empty = app.buttons["Nessuna lezione trovata. Cancella ricerca"].firstMatch
+        for (index, label) in [(1, "Archivio"), (2, "Cestino")] {
+            selectScope(label, index: index, in: app)
+            XCTAssertTrue(empty.waitForExistence(timeout: 5))
+            XCTAssertFalse(play.exists)
+            if index == 1 {
+                XCTAssertTrue(stop.isHittable)
+                stop.tap()
+                let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: stop)
+                wait(for: [stopped], timeout: 5)
+            }
+        }
+        selectScope("Recenti", index: 0, in: app)
+        XCTAssertTrue(play.waitForExistence(timeout: 6))
+        XCTAssertEqual(play.label, "Ascolta da 00:00:04")
+    }
+
+    @MainActor
     func testEditOpensOnlyTheTranscriptEditor() {
         let app = XCUIApplication(); openAudio(app)
         let edit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "transcriptEdit-")).firstMatch
@@ -63,10 +111,19 @@ final class AudioActionsUITests: XCTestCase {
         XCTAssertTrue(app.scrollViews["transcriptReader"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Testo da esportare"].exists)
     }
+    @MainActor private func playbackSeconds(_ display: XCUIElement) -> Int {
+        let clock = display.label.split(separator: ":").compactMap { Int($0) }
+        XCTAssertEqual(clock.count, 3)
+        return clock.reduce(0) { $0 * 60 + $1 }
+    }
     @MainActor private func selectScope(_ title: String, index: Int, in app: XCUIApplication) {
         let scope = app.segmentedControls["audioLibraryScope"]
-        reveal(scope, in: app, upwards: false)
-        scope.coordinate(withNormalizedOffset: CGVector(dx: (Double(index) + 0.5) / 3, dy: 0.5)).tap()
+        if scope.exists && scope.buttons[title].isHittable {
+            scope.buttons[title].tap()
+        } else {
+            reveal(scope, in: app, upwards: false)
+            scope.coordinate(withNormalizedOffset: CGVector(dx: (Double(index) + 0.5) / 3, dy: 0.5)).tap()
+        }
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: scope.buttons[title])
         wait(for: [selected], timeout: 5)
     }

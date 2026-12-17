@@ -12,16 +12,17 @@ public extension AudioReplay {
     /// A long gap in timed transcript metadata supplies a navigation point,
     /// not proof of silence. Nothing removes or silently skips recorded audio.
     static func keyPoints(_ session: AudioSession, minimumPause: Double = 8) -> [Double] {
-        guard session.duration.isFinite, session.duration > 0, minimumPause.isFinite, minimumPause > 0 else { return [] }
+        let duration = session.duration
+        guard duration.isFinite, duration > 0, minimumPause.isFinite, minimumPause > 0 else { return [] }
         var values = [0.0] + (session.bookmarks ?? []).filter(\.isValid).map(\.seconds)
-        let text = session.transcript.filter { $0.start.isFinite && $0.duration.isFinite && $0.start >= 0 && $0.duration >= 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.sorted { $0.start < $1.start }
+        let text = session.readableTranscript.filter { $0.start.isFinite && $0.duration.isFinite && $0.start >= 0 && $0.duration >= 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.sorted { $0.start < $1.start }
         var end = 0.0
         for entry in text {
             if entry.start - end >= minimumPause { values.append(entry.start) }
             end = max(end, entry.start + entry.duration)
         }
         var previous = -Double.infinity
-        return values.filter { $0.isFinite && $0 >= 0 && $0 < session.duration }.sorted().filter { value in
+        return values.filter { $0.isFinite && $0 >= 0 && $0 < duration }.sorted().filter { value in
             guard value - previous > 0.1 else { return false }; previous = value; return true
         }
     }

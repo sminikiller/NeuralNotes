@@ -2,6 +2,29 @@ import AVFoundation
 import UIKit
 import NeuralNotesCore
 
+/// iPad windows share a single idle timer. Restore its original state only
+/// after the last transcription, diagnostic probe or lecture job has ended.
+@MainActor
+enum AudioStudyActivity {
+    private static var owners = Set<UUID>()
+    private static var original = false
+
+    static func begin() -> UUID {
+        let id = UUID()
+        if owners.isEmpty {
+            original = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        owners.insert(id)
+        return id
+    }
+
+    static func end(_ id: UUID) {
+        guard owners.remove(id) != nil, owners.isEmpty else { return }
+        UIApplication.shared.isIdleTimerDisabled = original
+    }
+}
+
 @MainActor
 extension AudioController {
     func startTranscription(_ original: AudioSession) {
@@ -13,9 +36,8 @@ extension AudioController {
     private func runTranscription(_ id: UUID) async {
         // A lecture takes many minutes to process: keep the iPad from locking,
         // which would suspend the job.
-        let idle = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = idle; transcribingSessionID = nil; transcriptionTask = nil }
+        let activity = AudioStudyActivity.begin()
+        defer { AudioStudyActivity.end(activity); transcribingSessionID = nil; transcriptionTask = nil }
         stopPlayback(); transcriptionProgress = 0
         let log = TranscriptionLog.shared
         do {
@@ -29,7 +51,7 @@ extension AudioController {
             // Older versions stored one entry per word; compact before rewriting the catalog.
             if let chunks = session.transcriptionChunks, TranscriptText.hasText(chunks.flatMap(\.segments)) {
                 session.transcriptionChunks = chunks.map { chunk in var value = chunk; value.segments = TranscriptText.phrases(chunk.segments); return value }
-                session.transcript = TranscriptText.corrected((session.transcriptionChunks ?? []).flatMap(\.segments),
+                session.transcript = TranscriptText.corrected(chunks: session.transcriptionChunks ?? [],
                     corrections: session.transcriptCorrections ?? [])
             }
             let language = "it-IT", service = AppleTranscriptionService()
@@ -41,6 +63,7 @@ extension AudioController {
             var plans: [(AudioTimelineSegment, URL, [SpeechWindow])] = []
             var unreadable: [String] = []
             for segment in session.segments {
+                try Task.checkCancellation()
                 let url = try await workspace.url(segment.file)
                 do {
                     let measured = try await Self.recordedDuration(url)
@@ -79,6 +102,7 @@ extension AudioController {
                             if attempt == 0 { transcriptionStatus = "Riprovo il blocco a \(at)…"; try await Task.sleep(for: .milliseconds(500)) }
                         }
                     }
+                    try Task.checkCancellation()
                     guard let result else {
                         // Skip one bad block instead of losing the rest of the lecture.
                         // It has no saved chunk, so Riprendi tries it again.
@@ -96,8 +120,8 @@ extension AudioController {
                     recognized = TranscriptText.phrases(recognized)
                     let chunk = TranscriptionChunk(file: segment.file, window: window, language: language, segments: recognized)
                     session.transcriptionChunks = (session.transcriptionChunks ?? []) + [chunk]
-                    let raw = (session.transcriptionChunks ?? []).flatMap(\.segments)
-                    session.transcript = TranscriptText.corrected(raw, corrections: session.transcriptCorrections ?? [])
+                    session.transcript = TranscriptText.corrected(chunks: session.transcriptionChunks ?? [],
+                        corrections: session.transcriptCorrections ?? [])
                     session.transcriptionComplete = false; session.revision = (session.revision ?? 0) + 1
                     do { try await workspace.saveSession(session) }
                     catch { throw TranscriptionBlockFailure(time: at, reason: "salvataggio non riuscito: \(AppleTranscriptionService.describe(error))") }
@@ -107,6 +131,7 @@ extension AudioController {
                     completed += 1; transcriptionProgress = Double(completed) / Double(total)
                 }
             }
+            try Task.checkCancellation()
             transcriptionProgress = 1
             let missing = failures.count + unreadable.count
             guard missing == 0 else {
@@ -128,11 +153,17 @@ extension AudioController {
     /// Recognizes only the first block and reports method, time and text, so a
     /// failing recording can be diagnosed in seconds instead of a full run.
     func probeFirstWindow(_ session: AudioSession) async {
-        guard canTranscribe, transcribingSessionID == nil, let segment = session.segments.first else { return }
+        guard canTranscribe, transcribingSessionID == nil, session.trashedAt == nil,
+              session.state == "finished", let segment = session.segments.first else { return }
         transcribingSessionID = session.id; transcriptionStatusSessionID = session.id; error = nil
-        let idle = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = idle; transcribingSessionID = nil }
+        let job = Task { await runProbe(segment) }
+        transcriptionTask = job
+        await job.value
+    }
+
+    private func runProbe(_ segment: AudioTimelineSegment) async {
+        let activity = AudioStudyActivity.begin()
+        defer { AudioStudyActivity.end(activity); transcribingSessionID = nil; transcriptionTask = nil }
         stopPlayback(); transcriptionProgress = 0; transcriptionStatus = "Prova del primo blocco…"
         let began = Date(), log = TranscriptionLog.shared
         do {
@@ -148,6 +179,7 @@ extension AudioController {
                 ? "Prova riuscita (\(outcome.method.rawValue)): nessuna voce nei primi \(Int(window.duration)) secondi. La trascrizione completa salterà il silenzio."
                 : "Prova riuscita (\(outcome.method.rawValue), \(Int(Date().timeIntervalSince(began))) s): «\(text.prefix(160))»"
         } catch {
+            if error is CancellationError { transcriptionStatus = "Prova interrotta."; return }
             let reason = AppleTranscriptionService.describe(error)
             log.add(block: "prova · 00:00:00", method: "—", seconds: Date().timeIntervalSince(began), characters: 0, error: reason)
             transcriptionStatus = "Prova non riuscita: \(reason)"
@@ -173,16 +205,20 @@ extension AudioController {
         guard var session = try await workspace.catalog().sessions.first(where: { $0.id == id }) else { throw LibraryFailure.missingItem }
         guard session.state == "finished", session.trashedAt == nil, active?.id != id else { throw WorkspaceFailure.staleRevision }
         session.title = try LibraryName.validated(title)
-        let current = TranscriptText.minutes(session.readableTranscript)
+        let current = Dictionary(uniqueKeysWithValues: TranscriptText.minutes(session.readableTranscript).map { ($0.start, $0.text) })
+        let chunks = session.transcriptionChunks ?? []
+        let coveredCount = !session.hasCompletedTranscript && !chunks.isEmpty ? chunks.count : nil
         var corrections = session.transcriptCorrections ?? []
-        for block in blocks where current.first(where: { $0.start == block.start })?.text != block.text {
+        for block in blocks where current[block.start] != block.text {
             corrections.removeAll { $0.start == block.start }
-            corrections.append(TranscriptCorrection(start: block.start, text: block.text))
+            corrections.append(TranscriptCorrection(start: block.start, text: block.text, coveredChunkCount: coveredCount))
         }
         session.transcriptCorrections = corrections
-        let chunkText = session.transcriptionChunks?.flatMap(\.segments) ?? []
-        let raw = TranscriptText.hasText(chunkText) ? chunkText : session.readableTranscript
-        session.transcript = TranscriptText.corrected(raw, corrections: corrections)
+        if chunks.contains(where: { TranscriptText.hasText($0.segments) }) {
+            session.transcript = TranscriptText.corrected(chunks: chunks, corrections: corrections)
+        } else {
+            session.transcript = TranscriptText.corrected(session.transcript, corrections: corrections)
+        }
         session.revision = (session.revision ?? 0) + 1
         try await workspace.saveSession(session); updateTranscriptionSnapshot(session)
     }

@@ -19,9 +19,8 @@ extension AudioController {
     /// One chapter per request, saved as soon as it is ready: a pause, a lost
     /// connection or a closed notebook never loses the chapters already written.
     private func runLectureNotes(_ id: UUID, configuration: AIEngineConfiguration, consentKey: String?) async {
-        let idle = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = idle; notesSessionID = nil; notesTask = nil }
+        let activity = AudioStudyActivity.begin()
+        defer { AudioStudyActivity.end(activity); notesSessionID = nil; notesTask = nil }
         do {
             guard let session = try await workspace.catalog().sessions.first(where: { $0.id == id }), session.trashedAt == nil else { throw LibraryFailure.missingItem }
             var notes = LectureNotesPlanner.resume(session)

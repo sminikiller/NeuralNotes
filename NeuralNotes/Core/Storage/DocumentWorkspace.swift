@@ -369,6 +369,42 @@ public actor DocumentWorkspace {
         try write(index, "catalog.json")
     }
 
+    /// Called only after the recorder has closed the file and verified zero frames.
+    /// Compare the reservation itself before altering its catalog or recovery copy.
+    public func rollBackEmptyRecording(_ id: UUID, file: String, expectedRevision: Int) throws -> AudioSession? {
+        var index = try catalog()
+        guard let position = index.sessions.firstIndex(where: { $0.id == id }) else { throw LibraryFailure.missingItem }
+        var entry = index.sessions[position]
+        guard expectedRevision > 0, expectedRevision < 1_000_000_000, entry.revision == expectedRevision,
+              entry.state == "recording", let last = entry.segments.last, last.duration == 0,
+              last.file == file, file.hasPrefix("audio/"), file.hasSuffix(".caf"),
+              entry.trashedAt == nil, entry.isArchived != true else { throw WorkspaceFailure.staleRevision }
+        entry.segments.removeLast()
+        if entry.segments.isEmpty {
+            guard expectedRevision == 1, last.start == 0, entry.transcript.isEmpty,
+                  entry.transcriptionChunks?.isEmpty != false, entry.transcriptCorrections?.isEmpty != false,
+                  entry.bookmarks?.isEmpty != false, entry.lectureNotes == nil else { throw WorkspaceFailure.staleRevision }
+            index.sessions.remove(at: position)
+        } else {
+            entry.state = "paused"
+            entry.revision = expectedRevision + 1
+            index.sessions[position] = entry
+        }
+        try write(index, "catalog.json")
+        // write() just backed up the unstarted reservation. Keep both catalogs
+        // usable before allowing cleanup of the newly created placeholder.
+        try CatalogRecovery.preserveCurrent(in: package)
+        if !CatalogRecovery.references(index).contains(file),
+           let previous = try? CatalogRecovery.read(CatalogRecovery.previousPath, package: package),
+           !CatalogRecovery.references(previous).contains(file),
+           let retained = try? CatalogRecovery.retainedMedia(in: package), !retained.contains(file),
+           let placeholder = try? url(file),
+           (try? placeholder.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 {
+            try? FileManager.default.removeItem(at: placeholder)
+        }
+        return entry.segments.isEmpty ? nil : entry
+    }
+
     public func saveSession(_ session: AudioSession) throws {
         guard (0...1_000_000_000).contains(session.revision ?? 0) else { throw LibraryFailure.corruptDocument }
         var index = try catalog()

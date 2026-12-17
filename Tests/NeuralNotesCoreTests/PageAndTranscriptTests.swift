@@ -91,6 +91,29 @@ final class PageAndTranscriptTests: XCTestCase {
         XCTAssertEqual(result.map(\.text), ["Corretto", "successivo"])
         XCTAssertEqual(result.map(\.start), [0, 95])
     }
+    func testCorrectedPartialMinuteIncludesEarlierRetryExactlyOnceAfterDecoding() throws {
+        var session = AudioSession(title: "Dinamica")
+        session.transcriptionChunks = [
+            .init(file: "audio/lesson.caf", window: .init(start: 45, duration: 45), language: "it-IT",
+                  segments: [.init(start: 48, duration: 2, text: "Da correggere")]),
+            .init(file: "audio/lesson.caf", window: .init(start: 0, duration: 45), language: "it-IT",
+                  segments: [.init(start: 1, duration: 2, text: "Parte recuperata")])
+        ]
+        session.transcriptCorrections = [TranscriptCorrection(start: 0, text: "Modifica", coveredChunkCount: 1)]
+        session.transcript = TranscriptText.corrected(chunks: try XCTUnwrap(session.transcriptionChunks),
+                                                       corrections: try XCTUnwrap(session.transcriptCorrections))
+        let copy = try JSONDecoder().decode(AudioSession.self, from: JSONEncoder().encode(session))
+        XCTAssertEqual(copy.readableTranscript.map(\.text), ["Parte recuperata", "Modifica"])
+        XCTAssertEqual(copy.readableTranscript.map(\.start), [1, 48])
+        XCTAssertEqual(TranscriptText.minutes(copy.readableTranscript).first?.text, "Parte recuperata Modifica")
+        session.transcriptCorrections = [TranscriptCorrection(start: 0, text: "", coveredChunkCount: 1)]
+        XCTAssertEqual(session.readableTranscript.map(\.text), ["Parte recuperata"])
+        let legacy = try JSONDecoder().decode(TranscriptCorrection.self, from: Data(#"{"start":0,"text":"Minuto corretto"}"#.utf8))
+        XCTAssertNil(legacy.coveredChunkCount)
+        session.transcriptCorrections = [legacy]
+        XCTAssertEqual(session.readableTranscript.map(\.text), ["Minuto corretto"])
+    }
+
     func testPageTemplateKeepsAppearanceAndOrientationThroughJSON() throws {
         let template = PageTemplate(paper: .dotted, appearance: PaperAppearance(tone: .cream, spacing: 30, margin: true), format: .a4, landscape: true)
         let copy = try JSONDecoder().decode(PageTemplate.self, from: JSONEncoder().encode(template))

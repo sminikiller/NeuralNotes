@@ -13,6 +13,23 @@ final class AudioReplayOptionsTests: XCTestCase {
         XCTAssertNil(AudioReplay.keyPoint(1, from: 100, session: session))
         XCTAssertNil(AudioReplay.keyPoint(-1, from: 0, session: session))
     }
+    func testKeyPointsUseRecoveredPhrasesAndRespectManualMinuteCorrections() {
+        var session = AudioSession(title: "Lezione interrotta")
+        var media = AudioTimelineSegment(file: "audio/lezione.caf", start: 0, hostStart: 0)
+        media.duration = 90
+        session.segments = [media]
+        session.transcriptionChunks = [
+            .init(file: media.file, window: .init(start: 0, duration: 45), language: "it-IT",
+                  segments: [.init(start: 1, duration: 3, text: "Apertura"), .init(start: 15, duration: 2, text: "Ripresa")]),
+            .init(file: media.file, window: .init(start: 45, duration: 45), language: "it-IT",
+                  segments: [.init(start: 74, duration: 1, text: "Conclusione")])
+        ]
+        session.bookmarks = [.init(title: "Rivedere", seconds: 62)]
+        XCTAssertEqual(AudioReplay.keyPoints(session), [0, 15, 62, 74])
+        session.transcriptCorrections = [.init(start: 0, text: "Primo minuto corretto")]
+        XCTAssertEqual(AudioReplay.keyPoints(session), [0, 62, 74])
+        XCTAssertEqual(AudioReplay.keyPoint(1, from: 62, session: session), 74)
+    }
     func testShowAllCurrentStrokeIsOnlyTheRecentLinkedStrokeAndUnknownModeFallsBack() throws {
         let session = UUID()
         let anchors = [StrokeAnchor(signature: "old", audioSessionID: session, seconds: 1), StrokeAnchor(signature: "now", audioSessionID: session, seconds: 12)]

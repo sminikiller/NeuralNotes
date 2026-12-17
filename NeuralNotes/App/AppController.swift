@@ -1,4 +1,7 @@
 import Foundation
+#if DEBUG
+import AVFoundation
+#endif
 import Observation
 import SwiftData
 import NeuralNotesCore
@@ -15,6 +18,19 @@ final class AppController {
         let model = LibraryViewModel(repository: repository)
         try model.reload(); model.integrityIssues = try repository.integrityReport(); return model
     }
+
+    #if DEBUG
+    private static func writeTestLecture(_ url: URL) throws {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000.0,
+                                      AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16000),
+              let samples = buffer.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
+        buffer.frameLength = 16000
+        samples.initialize(repeating: 0, count: 16000)
+        for _ in 0..<90 { try file.write(from: buffer) }
+    }
+    #endif
 
     func start() {
         guard repository == nil else { return }
@@ -48,10 +64,16 @@ final class AppController {
                 try PDFRenderUITestFixture.install(repository: repository, documents: documents)
             }
             if arguments.contains("--ui-testing"), arguments.contains("--ui-audio-fixture"), try repository.notebooks().isEmpty {
-                // UI-only metadata fixture in the isolated test container. No mic or ASR.
+                // Synthetic silent audio, isolated in the UI container. No mic or ASR.
                 let notebook = try repository.createNotebook(title: "Audio UI test", folderID: nil, cover: .lagoon)
                 var session = AudioSession(title: "Trascrizione UI"); session.state = "finished"
-                session.transcript = [TranscriptSegment(start: 0, duration: 2, text: "Testo da esportare")]
+                let file = "audio/lezione-test.caf"
+                let target = documents.packageURL(for: notebook.documentID).appendingPathComponent(file)
+                try Self.writeTestLecture(target)
+                var segment = AudioTimelineSegment(file: file, start: 0, hostStart: 0)
+                segment.duration = 90
+                session.segments = [segment]
+                session.transcript = [TranscriptSegment(start: 4, duration: 2, text: "Testo da esportare")]
                 var catalog = DocumentCatalog(); catalog.sessions = [session]
                 let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
                 let destination = documents.packageURL(for: notebook.documentID).appendingPathComponent("catalog.json")

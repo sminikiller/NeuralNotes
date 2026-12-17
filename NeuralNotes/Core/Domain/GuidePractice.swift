@@ -347,7 +347,7 @@ enum GuidePractice {
     private static let part4: [String: [GuideExercise]] = [
         "record": [
             .init(
-                "Registra una prova di 30 secondi, passa in Solo foglio, tocca REC, metti in pausa, riprendi e premi Stop. Riascolta.",
+                "Registra una prova di 30 secondi, passa in Solo foglio, tocca REC, scegli Segna questo momento, metti in pausa, riprendi e premi Termina e salva. Riascolta dal segnalibro.",
                 "Il timer resta raggiungibile. La sessione contiene entrambi i segmenti di parlato con la pausa esclusa dal tempo registrato."
             ),
             .init(
@@ -357,13 +357,13 @@ enum GuidePractice {
         ],
         "audio-link": [
             .init(
-                "Durante una registrazione scrivi INTRO, aspetta dieci secondi e scrivi FINE. Dopo Stop usa Collegamento audio toccando FINE; poi usa −15 s.",
+                "Durante una registrazione scrivi INTRO, aspetta dieci secondi e scrivi FINE. Dopo Termina e salva usa Collegamento audio toccando FINE, poi usa −15 s.",
                 "L’ascolto riparte vicino al momento in cui hai scritto FINE. Il salto indietro raggiunge il contesto precedente."
             ),
         ],
         "audio-import": [
             .init(
-                "Da Memo Vocali salva un breve M4A in File, apri Audio → Importa registrazione e selezionalo. Chiudi e riapri il quaderno.",
+                "Da Memo Vocali salva un breve M4A in File, apri Audio → Importa audio da File e selezionalo. Chiudi e riapri il quaderno.",
                 "Il titolo e la riproduzione sono disponibili anche dopo la riapertura. L’audio originale resta in File."
             ),
         ],
@@ -374,13 +374,17 @@ enum GuidePractice {
             ),
             .init(
                 "Se hai una registrazione lunga di prova, interrompi a elaborazione avviata e prova a riprendere. Apri la parte già disponibile.",
-                "Le parti completate rimangono consultabili mentre riprendi le finestre rimaste. La registrazione resta riproducibile."
+                "Le parti completate rimangono consultabili mentre riprendi i blocchi rimasti. La registrazione resta riproducibile."
             ),
         ],
         "audio-storage": [
             .init(
                 "Esporta una clip, poi comprimi una registrazione PCM conclusa dal pannello spazio. Verifica durata, riproduzione e riferimento audio.",
                 "La copia esportata si apre in File. La compressione riduce lo spazio mantenendo la registrazione ascoltabile e il riferimento utilizzabile."
+            ),
+            .init(
+                "Cerca in Recenti una frase trascritta, tocca Ascolta da e ferma la riproduzione. Archivia la lezione, passa ad Archivio con la stessa ricerca e riportala nei recenti.",
+                "L’ascolto parte dal passaggio trovato. La lezione segue la raccolta scelta e il filtro rimane attivo durante gli spostamenti."
             ),
         ],
         "search": [

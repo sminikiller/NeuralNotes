@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import UIKit
 import NeuralNotesCore
 @testable import NeuralNotes
 
@@ -97,6 +98,23 @@ final class AudioTranscriptionTests: XCTestCase {
         XCTAssertEqual(requested, [45, 90]); XCTAssertEqual(final.transcriptionComplete, true)
         XCTAssertEqual(final.title, "Lezione rinominata"); XCTAssertEqual(final.transcript.first?.text, "Correzione manuale")
         XCTAssertEqual(final.transcriptionChunks?.count, 3)
+        // The retried window at 115 s starts inside the edited minute (60–119 s).
+        XCTAssertEqual(final.readableTranscript.map(\.text), ["Correzione manuale", "Nuovo blocco", "Nuovo blocco"])
+        XCTAssertEqual(final.readableTranscript.map(\.start), [71, 116, 161])
+        XCTAssertEqual(AudioLibraryQuery.firstMatch(in: final, query: "nuovo")?.seconds, 116)
+        let bundle = try await workspace.exportAudioSession(final.id)
+        defer { try? bundle.removeTemporaryFiles() }
+        for ext in ["txt", "md"] {
+            let url = try XCTUnwrap(bundle.files.first { $0.pathExtension == ext })
+            let text = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertTrue(text.contains("Correzione manuale Nuovo blocco"))
+            XCTAssertFalse(text.contains("Originale"))
+        }
+        var edited = TranscriptText.minutes(final.readableTranscript)
+        edited[0].text = "Revisione del minuto intero"
+        try await second.saveTranscript(final.id, title: final.title, blocks: edited)
+        let revised = try await workspace.catalog()
+        XCTAssertEqual(revised.sessions.first?.readableTranscript.map(\.text), ["Revisione del minuto intero", "Nuovo blocco"])
         await second.close()
     }
     @MainActor
@@ -222,6 +240,64 @@ final class AudioTranscriptionTests: XCTestCase {
         // Recognition is injected: this exercises the Apple controller and IO,
         // not Speech accuracy, recording hardware, or six hours in standby.
     }
+    @MainActor
+    func testOverlappingLectureJobsRestoreScreenLockOnlyAfterTheLastJob() {
+        let initial = UIApplication.shared.isIdleTimerDisabled
+        defer { UIApplication.shared.isIdleTimerDisabled = initial }
+        for prior in [false, true] {
+            UIApplication.shared.isIdleTimerDisabled = prior
+            let first = AudioStudyActivity.begin()
+            let second = AudioStudyActivity.begin()
+            AudioStudyActivity.end(first)
+            AudioStudyActivity.end(first)
+            XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+            AudioStudyActivity.end(second)
+            XCTAssertEqual(UIApplication.shared.isIdleTimerDisabled, prior)
+        }
+    }
+
+    @MainActor
+    func testLectureNotesResumeOnlyTheMissingChapterAndKeepBookmarksAndCitations() async throws {
+        let (workspace, root) = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var lesson = AudioSession(title: "Fisica")
+        lesson.state = "finished"
+        lesson.transcript = [TranscriptSegment(start: 3, duration: 2, text: "Energia"),
+                             TranscriptSegment(start: 64, duration: 3, text: "Lavoro")]
+        lesson.bookmarks = [AudioBookmark(title: "Esercizi", seconds: 60)]
+        try await workspace.saveSession(lesson)
+        let first = AudioController(workspace: workspace)
+        await first.load()
+        var generated = 0
+        first.notesGeneration = { request in
+            generated += 1
+            if generated > 1 { throw CancellationError() }
+            return AIArtifact(text: "Energia [1]", references: request.sources.map(\.reference), provider: "Test")
+        }
+        first.startLectureNotes(lesson, configuration: AIEngineConfiguration(), consentKey: nil)
+        await first.notesTask?.value
+        XCTAssertEqual(first.sessions.first?.lectureNotes?.completedCount, 1)
+        await first.close()
+        let second = AudioController(workspace: workspace)
+        await second.load()
+        let partial = try XCTUnwrap(second.sessions.first)
+        second.notesGeneration = { request in
+            XCTAssertEqual(request.sources.first?.reference.seconds, 64)
+            generated += 1
+            return AIArtifact(text: "Lavoro [1]", references: request.sources.map(\.reference), provider: "Test")
+        }
+        second.startLectureNotes(partial, configuration: AIEngineConfiguration(), consentKey: nil)
+        await second.notesTask?.value
+        let catalog = try await workspace.catalog()
+        let saved = try XCTUnwrap(catalog.sessions.first)
+        XCTAssertEqual(generated, 3)
+        XCTAssertEqual(saved.bookmarks, lesson.bookmarks)
+        XCTAssertEqual(saved.lectureNotes?.blocks.compactMap(\.text), ["Energia [00:00:03]", "Lavoro [00:01:04]"])
+        XCTAssertEqual(saved.lectureNotes?.isComplete, true)
+        XCTAssertNil(second.error)
+        await second.close()
+    }
+
     func testSilenceErrorIsAnEmptyBlockNotAFailure() {
         let silence = NSError(domain: "kAFAssistantErrorDomain", code: 1110, userInfo: [NSLocalizedDescriptionKey: "No speech detected"])
         XCTAssertTrue(AppleTranscriptionService.isNoSpeech(silence))

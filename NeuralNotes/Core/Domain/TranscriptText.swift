@@ -9,7 +9,12 @@ public struct TranscriptMinute: Identifiable, Equatable, Sendable {
 public struct TranscriptCorrection: Codable, Equatable, Sendable {
     public var start: Double
     public var text: String
-    public init(start: Double, text: String) { self.start = start; self.text = text }
+    /// During a partial transcription the student has only seen the chunks
+    /// already saved. Later retries can add phrases to that same minute.
+    public var coveredChunkCount: Int?
+    public init(start: Double, text: String, coveredChunkCount: Int? = nil) {
+        self.start = start; self.text = text; self.coveredChunkCount = coveredChunkCount
+    }
 }
 
 public enum TranscriptText {
@@ -35,6 +40,32 @@ public enum TranscriptText {
         }
         return result.sorted { $0.start < $1.start }
     }
+    /// The checkpoint list is append-only, including retries of earlier windows.
+    /// Use the saved prefix rather than a phrase ID, which changes when cloning.
+    public static func corrected(chunks: [TranscriptionChunk], corrections: [TranscriptCorrection]) -> [TranscriptSegment] {
+        guard corrections.contains(where: { $0.coveredChunkCount != nil }) else {
+            return corrected(chunks.flatMap(\.segments), corrections: corrections)
+        }
+        let byMinute = Dictionary(corrections.map { ($0.start, $0) }, uniquingKeysWith: { _, last in last })
+        var firstCovered: [Double: Double] = [:]
+        var result: [TranscriptSegment] = []
+        for (index, chunk) in chunks.enumerated() {
+            for segment in chunk.segments {
+                let key = floor(segment.start / 60) * 60
+                if let edit = byMinute[key], index < (edit.coveredChunkCount ?? chunks.count) {
+                    if edit.coveredChunkCount != nil {
+                        firstCovered[key] = min(firstCovered[key] ?? segment.start, segment.start)
+                    }
+                } else { result.append(segment) }
+            }
+        }
+        for edit in byMinute.values where !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let start = firstCovered[edit.start] ?? edit.start
+            result.append(TranscriptSegment(start: start, duration: max(0, edit.start + 60 - start), text: edit.text))
+        }
+        return result.sorted { $0.start < $1.start }
+    }
+
     public static func export(title: String, segments: [TranscriptSegment], complete: Bool) -> String {
         let state = complete ? "Trascrizione" : "Trascrizione parziale"
         let lines = minutes(segments).map { "[\(clock($0.start))] \($0.text)" }
@@ -82,6 +113,10 @@ public extension AudioSession {
     /// Recover the readable projection from durable chunks if a legacy catalog
     /// contains the checkpoint data but an empty transcript array.
     var readableTranscript: [TranscriptSegment] {
+        if let corrections = transcriptCorrections, corrections.contains(where: { $0.coveredChunkCount != nil }),
+           let chunks = transcriptionChunks, !chunks.isEmpty {
+            return TranscriptText.corrected(chunks: chunks, corrections: corrections)
+        }
         if TranscriptText.hasText(transcript) {
             guard let corrections = transcriptCorrections, !corrections.isEmpty else { return transcript }
             return TranscriptText.corrected(transcript, corrections: corrections)

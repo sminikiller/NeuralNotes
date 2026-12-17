@@ -61,6 +61,49 @@ final class AudioLibraryExportTests: XCTestCase {
         recent.isArchived = true; XCTAssertEqual(AudioLibraryQuery.sessions([recent, old], scope: .archived).map(\.id), [recent.id])
         recent.trashedAt = .now; XCTAssertTrue(AudioLibraryQuery.sessions([recent, old], scope: .archived).isEmpty)
     }
+    func testAudioSearchRespectsScopeAndSeeksToFirstReadableMatch() {
+        var recent = AudioSession(title: "Lezione di oggi")
+        recent.bookmarks = [.init(title: "Velocità finale", seconds: 85), .init(title: "Velocità iniziale", seconds: 12.5)]
+        recent.transcript = [.init(start: 12.5, duration: 1, text: "Velocità della luce")]
+        var archived = AudioSession(title: "Ripasso")
+        archived.isArchived = true
+        archived.transcript = [.init(start: 11, duration: 1, text: "Errore precedente"),
+                               .init(start: 77.3, duration: 2, text: "Velocità relativa")]
+        archived.transcriptCorrections = [.init(start: 0, text: "Massa corretta")]
+        archived.bookmarks = [.init(title: "Velocità media", seconds: 100)]
+        var trash = AudioSession(title: "Vecchio corso")
+        trash.trashedAt = .now
+        trash.bookmarks = [.init(title: "Velocità", seconds: 6)]
+        let all = [archived, trash, recent]
+        let query = "  VELOCITA  "
+        XCTAssertEqual(AudioLibraryQuery.sessions(all, scope: .recent, query: query).map(\.id), [recent.id])
+        XCTAssertEqual(AudioLibraryQuery.sessions(all, scope: .archived, query: query).map(\.id), [archived.id])
+        XCTAssertEqual(AudioLibraryQuery.sessions(all, scope: .trash, query: query).map(\.id), [trash.id])
+        let bookmark = AudioLibraryQuery.firstMatch(in: recent, query: query)
+        XCTAssertEqual(bookmark?.text, "Velocità iniziale")
+        XCTAssertEqual(bookmark?.seconds, 12.5)
+        XCTAssertEqual(AudioLibraryQuery.firstMatch(in: archived, query: query)?.seconds, 77.3)
+        XCTAssertEqual(AudioLibraryQuery.firstMatch(in: archived, query: "massa")?.seconds, 0)
+        XCTAssertTrue(AudioLibraryQuery.sessions(all, scope: .archived, query: "Errore").isEmpty)
+        XCTAssertNil(AudioLibraryQuery.firstMatch(in: archived, query: "Ripasso"))
+        XCTAssertNil(AudioLibraryQuery.firstMatch(in: recent, query: "  "))
+    }
+
+    func testAudioSearchFindsAPhraseAcrossRecoveredCheckpointsAtItsActualStart() {
+        var session = AudioSession(title: "Dinamica")
+        session.transcriptionChunks = [
+            .init(file: "audio/lezione.caf", window: .init(start: 45, duration: 45), language: "it-IT",
+                  segments: [.init(start: 45, duration: 2, text: "elettrico del cuore")]),
+            .init(file: "audio/lezione.caf", window: .init(start: 0, duration: 45), language: "it-IT",
+                  segments: [.init(start: 1, duration: 2, text: "Attività ⚡"), .init(start: 43.5, duration: 1, text: "Impulso")])
+        ]
+        let query = "impulso elettrico"
+        XCTAssertEqual(AudioLibraryQuery.sessions([session], scope: .recent, query: query).map(\.id), [session.id])
+        let match = AudioLibraryQuery.firstMatch(in: session, query: query)
+        XCTAssertEqual(match?.text, "Impulso elettrico")
+        XCTAssertEqual(match?.seconds, 43.5)
+        XCTAssertEqual(AudioLibraryQuery.firstMatch(in: session, query: "del cuore")?.seconds, 45)
+    }
     func testExportRejectsMissingMediaAndUnfinishedRecordings() async throws {
         let (root, writer, session) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.removeItem(at: writer.package.appendingPathComponent(session.segments[1].file))

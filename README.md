@@ -48,14 +48,14 @@ Il 15 dicembre 2026 la [verifica nativa con Xcode 27](https://github.com/sminiki
 | PDF e PowerPoint | Importa PDF annotabili o affianca PDF e presentazioni agli appunti. Cerca il testo, salta a una pagina o slide e riprendi dal punto di lettura. Inserisci un ritaglio o una citazione con la fonte. Le slide PowerPoint supportate vengono preparate localmente per la lettura. |
 | Foto e scansioni | Scatta o importa, rileva i bordi, raddrizza con quattro maniglie, ruota, migliora e ritaglia nello stesso pannello. Riapri e modifica la foto nella pagina conservando l’originale. |
 | Studio e ricerca | Crea mappe con collegamenti, schemi, elenchi, post-it e capitoli. Copri e scopri risposte con lo scotch. Cerca negli appunti, nei PDF, nell’OCR e nelle trascrizioni. Ripassa con flashcard e quiz. |
-| Audio | Registra o importa audio da File. Collega i tratti alla registrazione, riproduci, trascrivi, correggi ed esporta testo e audio. La trascrizione sul dispositivo dipende dal supporto della lingua. |
+| Audio | Registra o importa audio da File. Collega i tratti alla registrazione, trascrivi, correggi ed esporta testo e audio. Sul ramo di sviluppo puoi cercare in Recenti, Archivio e Cestino per titolo, segnalibro o frase trascritta e ascoltare dal primo punto trovato. La trascrizione sul dispositivo dipende dal supporto della lingua. |
 | Backup e servizi | Esporta PDF o un backup nativo e reimporta una copia. Nella beta firmata puoi accedere con Apple e sincronizzare quaderni chiusi con iCloud. Cartelle e cestino restano locali. La Lente offre funzioni offline e motori online configurabili. L’AI gestita richiede un servizio di produzione verificato. |
 
 [Cronologia delle versioni](#cronologia-delle-versioni) · [Assistenza](SUPPORT.md) · [Preparazione App Store](release/APP_STORE_IT.md) · [Stato della produzione](release/DELIVERY.md).
 
 ## Guida completa
 
-Apri **Libreria → Guida completa** o, nel quaderno, **⋯ → Guida completa**. Gli **84 tutorial e 123 esercizi** coprono strumenti, gesti Apple Pencil, scorciatoie da tastiera, ritagli PDF, studio, audio, IA e protezione dei quaderni.
+Apri **Libreria → Guida completa** o, nel quaderno, **⋯ → Guida completa**. Gli **84 tutorial e 124 esercizi** coprono strumenti, gesti Apple Pencil, scorciatoie da tastiera, ritagli PDF, studio, audio, IA e protezione dei quaderni.
 
 Cerca una funzione, segui i passaggi e prova l’esercizio su un quaderno di test. **Riprendi il tutorial** riapre l’ultima lezione. Spunta **Esito verificato** dopo aver confrontato il risultato e segna la lezione come completata. Le spunte sono salvate sul dispositivo. [Leggi il manuale](docs/GUIDA_FUNZIONI.md) · [Note di rilascio e prove suggerite](docs/DELIVERY_TESTFLIGHT_GUIDA.md).
 

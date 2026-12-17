@@ -919,13 +919,13 @@ Tre modi di seguire la scrittura registrata.
 
 Segmenti, pause e indicatore sempre visibile.
 
-1. Apri Audio e avvia la registrazione concedendo il permesso microfono. Il timer REC rimane visibile in alto anche in Solo foglio; toccalo per tornare ad Audio.
-2. Scrivi durante la lezione; usa Pausa e Riprendi. Nella build firmata il modo audio background permette di proseguire in standby, salvo interruzioni del sistema.
-3. Premi Stop e verifica la sessione. Playground e simulatore non sostituiscono prove fisiche di più ore, standby e interruzioni.
+1. Apri Audio → Nuova registrazione e consenti l’uso del microfono. Tocca il timer REC per tornare ad Audio anche in Solo foglio. Per cambiare finestra di registrazione metti prima in pausa quella attiva.
+2. Tocca Segna questo momento per ricordare un passaggio. Per interrompere la lezione e continuarla nello stesso file di appunti usa Pausa e Riprendi registrazione.
+3. Tocca Termina e salva. Riascolta il tratto prima e dopo la pausa. Per una lezione lunga fai prima una prova con lo schermo bloccato sul tuo iPad, perché il sistema può interrompere l’audio.
 
 #### Esercizi
 
-- [ ] Registra una prova di 30 secondi, passa in Solo foglio, tocca REC, metti in pausa, riprendi e premi Stop. Riascolta.
+- [ ] Registra una prova di 30 secondi, passa in Solo foglio, tocca REC, scegli Segna questo momento, metti in pausa, riprendi e premi Termina e salva. Riascolta dal segnalibro.
   **Risultato atteso** — Il timer resta raggiungibile. La sessione contiene entrambi i segmenti di parlato con la pausa esclusa dal tempo registrato.
 
 - [ ] Su iPad fisico e app firmata, avvia una prova separata, blocca brevemente lo schermo e riprendi il controllo. Arresta e ascolta la parte centrale.
@@ -937,11 +937,11 @@ Torna al momento della lezione dal tratto scritto.
 
 1. Avvia la registrazione e prendi appunti: il quaderno conserva i riferimenti temporali disponibili.
 2. Scegli Collegamento audio e tocca un tratto associato per raggiungere quel momento.
-3. Dai controlli di ascolto usa −15 s e +15 s per riascoltare il contesto. Le pause non sono tempo di parlato.
+3. Trascina il cursore di ascolto o usa −15 s e +15 s per riascoltare il contesto. Tocca Segnalibro qui per segnare il punto ascoltato. Un tocco sul nome del segnalibro riporta a quel punto.
 
 #### Esercizi
 
-- [ ] Durante una registrazione scrivi INTRO, aspetta dieci secondi e scrivi FINE. Dopo Stop usa Collegamento audio toccando FINE; poi usa −15 s.
+- [ ] Durante una registrazione scrivi INTRO, aspetta dieci secondi e scrivi FINE. Dopo Termina e salva usa Collegamento audio toccando FINE, poi usa −15 s.
   **Risultato atteso** — L’ascolto riparte vicino al momento in cui hai scritto FINE. Il salto indietro raggiunge il contesto precedente.
 
 ### Importa registrazioni da iPhone
@@ -949,12 +949,12 @@ Torna al momento della lezione dal tratto scritto.
 Trascrivi audio registrato su altri dispositivi.
 
 1. Esporta da Memo Vocali o dall’app usata su iPhone e salva l’audio in File.
-2. Nel pannello Audio scegli Importa registrazione e seleziona un formato supportato.
+2. Nel pannello Audio scegli Importa audio da File e seleziona la registrazione. Al termine la trovi in Recenti anche se prima stavi consultando l’Archivio.
 3. Attendi l’importazione, controlla durata e riproduzione, poi avvia la trascrizione. L’audio viene copiato nel quaderno.
 
 #### Esercizi
 
-- [ ] Da Memo Vocali salva un breve M4A in File, apri Audio → Importa registrazione e selezionalo. Chiudi e riapri il quaderno.
+- [ ] Da Memo Vocali salva un breve M4A in File, apri Audio → Importa audio da File e selezionalo. Chiudi e riapri il quaderno.
   **Risultato atteso** — Il titolo e la riproduzione sono disponibili anche dopo la riapertura. L’audio originale resta in File.
 
 ### Trascrivi e correggi il testo
@@ -962,8 +962,9 @@ Trascrivi audio registrato su altri dispositivi.
 Finestre audio, risultati parziali e titoli.
 
 1. Dal pannello Audio seleziona una sessione e avvia Trascrivi. Gli audio lunghi sono elaborati a finestre e i risultati completati vengono salvati.
-2. Apri la trascrizione salvata; usa Rinomina e Correggi per titolo e testo, senza avviare l’esportazione.
-3. Scegli Esporta testo per un file con riferimenti temporali. Se il riconoscimento non è disponibile verifica permessi, lingua e stato nell’app.
+2. Con Pausa trascrizione puoi fermarti e con Riprendi trascrizione recuperare i blocchi mancanti. Puoi usare Prova il primo blocco per controllare se il parlato è riconoscibile.
+3. Tocca Visualizza trascrizione per leggere il testo. Da Rinomina / correggi puoi modificare il titolo e correggere un minuto alla volta. Se riprendi una trascrizione parziale, i nuovi passaggi si aggiungono alle correzioni.
+4. Scegli Esporta testo per un file con riferimenti temporali. Se il riconoscimento non è disponibile verifica permessi, lingua e stato nell’app.
 
 #### Esercizi
 
@@ -971,20 +972,25 @@ Finestre audio, risultati parziali e titoli.
   **Risultato atteso** — Titolo e correzione restano salvati. Il file esportato include il testo corretto e i tempi.
 
 - [ ] Se hai una registrazione lunga di prova, interrompi a elaborazione avviata e prova a riprendere. Apri la parte già disponibile.
-  **Risultato atteso** — Le parti completate rimangono consultabili mentre riprendi le finestre rimaste. La registrazione resta riproducibile.
+  **Risultato atteso** — Le parti completate rimangono consultabili mentre riprendi i blocchi rimasti. La registrazione resta riproducibile.
 
 ### Esporta, comprimi e organizza audio
 
 Riduci lo spazio delle registrazioni concluse.
 
-1. Nel pannello Audio rinomina le sessioni, ascoltale ed esporta audio e trascrizioni in File.
-2. Da Spazio e archiviazione scegli Comprimi registrazioni per convertire PCM conclusi in AAC, quando non sono in uso.
-3. La conversione verifica durata e tempi prima di rimuovere il PCM. Elimina le sessioni inutili dal menu dopo aver conservato gli export.
+1. In Audio scegli Recenti, Archivio o Cestino. Cerca per titolo, nome del segnalibro o parole della trascrizione. Il filtro rimane attivo quando cambi raccolta.
+2. Quando compare Ascolta da, toccalo per sentire il primo passaggio trovato. Per ascoltare una registrazione nel Cestino, prima tocca Ripristina registrazione.
+3. Apri Organizza registrazione per archiviare una lezione o spostarla nel Cestino. Per riportare una lezione dall’Archivio a Recenti usa Sposta nei recenti.
+4. Da Spazio e archiviazione scegli Comprimi registrazioni per convertire PCM conclusi in AAC, quando non sono in uso.
+5. La conversione verifica durata e tempi prima di rimuovere il PCM. Per salvare una copia in File scegli Esporta audio e trascrizione.
 
 #### Esercizi
 
 - [ ] Esporta una clip, poi comprimi una registrazione PCM conclusa dal pannello spazio. Verifica durata, riproduzione e riferimento audio.
   **Risultato atteso** — La copia esportata si apre in File. La compressione riduce lo spazio mantenendo la registrazione ascoltabile e il riferimento utilizzabile.
+
+- [ ] Cerca in Recenti una frase trascritta, tocca Ascolta da e ferma la riproduzione. Archivia la lezione, passa ad Archivio con la stessa ricerca e riportala nei recenti.
+  **Risultato atteso** — L’ascolto parte dal passaggio trovato. La lezione segue la raccolta scelta e il filtro rimane attivo durante gli spostamenti.
 
 ### Trascrizioni per capitoli e sbobina
 

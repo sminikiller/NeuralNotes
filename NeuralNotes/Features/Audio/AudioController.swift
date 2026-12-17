@@ -2,6 +2,19 @@ import AVFoundation
 import Observation
 import NeuralNotesCore
 
+/// A test device can exercise the same catalog writes without opening a microphone.
+@MainActor
+protocol AudioRecordingDevice: AnyObject {
+    var url: URL { get }
+    var currentTime: TimeInterval { get }
+    var isRecording: Bool { get }
+    func prepareToRecord() -> Bool
+    func record() -> Bool
+    func stop()
+}
+
+extension AVAudioRecorder: AudioRecordingDevice {}
+
 @MainActor @Observable
 final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
     let workspace: DocumentWorkspace
@@ -43,7 +56,13 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])?.contains("audio") == true
     }
     private(set) var transitioning = false
-    @ObservationIgnored private var recorder: AVAudioRecorder?
+    @ObservationIgnored var recorderFactory: (@MainActor (URL) throws -> any AudioRecordingDevice)?
+    // AVAudioSession is shared by all iPad windows. A player must never
+    // change the category while another notebook is starting or recording.
+    private static weak var audioOwner: AudioController?
+    @ObservationIgnored private var deviceActive = false
+    @ObservationIgnored private var recorder: (any AudioRecordingDevice)?
+    @ObservationIgnored private var startingRecording = false
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var interruption: NSObjectProtocol?
@@ -55,7 +74,7 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
 
     var recordingAnchor: (UUID, Double)? {
         guard recording, let active, let segment = active.segments.last else { return nil }
-        return (active.id, segment.start + (recorder?.currentTime ?? 0))
+        return (active.id, segment.start + max(segment.duration, recorder?.currentTime ?? 0))
     }
 
     init(workspace: DocumentWorkspace) {
@@ -66,18 +85,62 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
             object: nil, queue: .main) { [weak self] notification in
                 guard let kind = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       kind == AVAudioSession.InterruptionType.began.rawValue else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, self.recording else { return }
-                    await self.pause(reason: "Interruzione di sistema")
-                    self.error = "Registrazione messa in pausa dal sistema. Premi Riprendi quando vuoi continuare."
+                MainActor.assumeIsolated {
+                    self?.interruptRecording(reason: "Interruzione di sistema")
                 }
             }
         routeChange = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
             object: nil, queue: .main) { [weak self] notification in
                 guard let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-                Task { @MainActor [weak self] in await self?.pause(reason: "Dispositivo audio scollegato") }
+                MainActor.assumeIsolated {
+                    self?.interruptRecording(reason: "Dispositivo audio scollegato")
+                }
             }
+    }
+
+    private func acquireAudio() -> Bool {
+        if let other = Self.audioOwner, other !== self {
+            if other.playingSessionID != nil { other.stopPlayback() }
+            else {
+                error = "Una lezione è in registrazione in un’altra finestra. Mettila in pausa per usare l’audio qui."
+                return false
+            }
+        }
+        Self.audioOwner = self
+        return true
+    }
+
+    private func releaseAudio() {
+        guard Self.audioOwner === self else { return }
+        Self.audioOwner = nil
+        guard deviceActive else { return }
+        deviceActive = false
+        do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func interruptRecording(reason: String) {
+        if playingSessionID != nil { stopPlayback() }
+        if startingRecording {
+            startingRecording = false
+            error = "\(reason). Riprova ad avviare la registrazione."
+        }
+        guard let recorder, recording else { return }
+        let id = ObjectIdentifier(recorder)
+        Task { @MainActor [weak self] in
+            await self?.recordingStopped(id, reason: reason, message: "\(reason). Premi Riprendi quando vuoi continuare.")
+        }
+    }
+
+    // Use finalized file frames when the device has already reset currentTime.
+    // A nonempty unreadable file is not proof of an empty recording.
+    private nonisolated static func recordedDuration(at url: URL) -> Double? {
+        if (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 { return 0 }
+        guard let file = try? AVAudioFile(forReading: url), file.length >= 0 else { return nil }
+        let rate = file.processingFormat.sampleRate
+        guard rate.isFinite, rate > 0 else { return nil }
+        return Double(file.length) / rate
     }
 
     func load(catalog initial: DocumentCatalog? = nil) async {
@@ -85,7 +148,10 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         do {
             if let initial { sessions = initial.sessions }
             else { sessions = try await workspace.catalog().sessions }
-            for index in sessions.indices where sessions[index].state != "finished" {
+            // Another window may still be writing this very file.
+            if let owner = Self.audioOwner, owner !== self, owner.workspace.documentID == workspace.documentID,
+               owner.recording || owner.startingRecording { return }
+            for index in sessions.indices.reversed() where sessions[index].state != "finished" {
                 // A normally paused session already has committed durations.
                 // Probe media only after an interrupted recording or unknown duration.
                 guard sessions[index].state == "recording" || sessions[index].segments.contains(where: { $0.duration <= 0 }) else { continue }
@@ -96,9 +162,20 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
                     var segment = original
                     let url = try await workspace.url(segment.file)
                     if !FileManager.default.fileExists(atPath: url.path), segment.duration == 0 { continue }
-                    let duration = await Task.detached(priority: .utility) { try? AudioWindowReader.duration(of: url) }.value
+                    let duration = await Task.detached(priority: .utility) { Self.recordedDuration(at: url) }.value
+                    if duration == 0, segment.duration == 0 { continue }
                     if let duration, duration.isFinite { segment.duration = max(segment.duration, duration) }
                     segment.start = start; start += segment.duration; segments.append(segment)
+                }
+                if segments.isEmpty, repaired.state == "recording", repaired.revision == 1,
+                   repaired.segments.count == 1, let first = repaired.segments.first, first.start == 0,
+                   first.file.hasPrefix("audio/"), first.file.hasSuffix(".caf"),
+                   repaired.bookmarks?.isEmpty != false, repaired.transcriptionChunks?.isEmpty != false,
+                   repaired.transcriptCorrections?.isEmpty != false, repaired.transcript.isEmpty,
+                   repaired.lectureNotes == nil, repaired.trashedAt == nil, repaired.isArchived != true {
+                    _ = try await workspace.rollBackEmptyRecording(repaired.id, file: first.file, expectedRevision: 1)
+                    sessions.remove(at: index)
+                    continue
                 }
                 repaired.segments = segments; repaired.state = "paused"
                 if repaired != sessions[index] {
@@ -116,32 +193,46 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
 
     func start() async {
         guard !recording, !transitioning, !closed, !suspended, transcribingSessionID == nil, compressionTask == nil, compressingSessionID == nil else { return }
-        transitioning = true
-        defer { transitioning = false }
-        let allowed = await AVAudioApplication.requestRecordPermission()
-        guard allowed else { error = "Abilita il microfono nelle impostazioni per registrare."; return }
-        guard !closed, !suspended else { return }
+        transitioning = true; startingRecording = true; error = nil
+        defer {
+            transitioning = false; startingRecording = false
+            if !recording && playingSessionID == nil { releaseAudio() }
+        }
+        if recorderFactory == nil {
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard allowed else { error = "Abilita il microfono nelle impostazioni per registrare."; return }
+        }
+        guard !closed, !suspended, startingRecording, !Task.isCancelled else { return }
         do {
             stopPlayback()
-            let session = AVAudioSession.sharedInstance()
-            #if compiler(>=6.2)
-            let bluetooth: AVAudioSession.CategoryOptions = .allowBluetoothHFP
-            #else
-            let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
-            #endif
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, bluetooth])
-            try session.setActive(true)
-            if active == nil { active = AudioSession(title: "Registrazione \(sessions.count + 1)") }
-            guard var entry = active else { return }
+            var entry = active ?? AudioSession(title: "Registrazione \(sessions.count + 1)")
             let file = "audio/\(entry.id)-\(UUID()).caf"
             let url = try await workspace.url(file)
-            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: 44100.0, AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false]
-            let audio = try AVAudioRecorder(url: url, settings: settings)
-            audio.delegate = self
-            guard audio.prepareToRecord() else { throw CocoaError(.fileWriteUnknown) }
+            guard !closed, !suspended, startingRecording, !Task.isCancelled else { return }
+            guard !FileManager.default.fileExists(atPath: url.path) else { throw CocoaError(.fileWriteFileExists) }
+            guard acquireAudio() else { return }
+            let audio: any AudioRecordingDevice
+            if let recorderFactory {
+                audio = try recorderFactory(url)
+            } else {
+                let session = AVAudioSession.sharedInstance()
+                #if compiler(>=6.2)
+                let bluetooth: AVAudioSession.CategoryOptions = .allowBluetoothHFP
+                #else
+                let bluetooth: AVAudioSession.CategoryOptions = .allowBluetooth
+                #endif
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, bluetooth])
+                try session.setActive(true)
+                deviceActive = true
+                let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVSampleRateKey: 44100.0, AVNumberOfChannelsKey: 1,
+                    AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsBigEndianKey: false]
+                let device = try AVAudioRecorder(url: url, settings: settings)
+                device.delegate = self
+                audio = device
+            }
+            guard audio.prepareToRecord() else { audio.stop(); throw CocoaError(.fileWriteUnknown) }
             entry.segments.append(AudioTimelineSegment(file: file, start: entry.duration,
                 // Playback/anchors use session-relative start and duration.
                 // Keep the legacy field decodable without collecting device uptime.
@@ -149,23 +240,47 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
             entry.state = "recording"
             entry.revision = (entry.revision ?? 0) + 1
             // Persist the file reference before starting the microphone.
-            try await workspace.saveSession(entry)
-            guard !closed, !suspended else {
-                audio.stop(); entry.state = "paused"; entry.revision = (entry.revision ?? 0) + 1
-                active = entry; paused = true
-                try await workspace.saveSession(entry)
+            do { try await workspace.saveSession(entry) }
+            catch { audio.stop(); throw error }
+            let ready = !closed && !suspended && startingRecording && !Task.isCancelled
+            guard ready && audio.record() else {
+                audio.stop()
+                try await undoUnstartedSegment(entry, url: url)
+                if ready { error = "Registrazione non avviata. Controlla il microfono e lo spazio disponibile, poi riprova." }
                 return
             }
-            guard audio.record() else { throw CocoaError(.fileWriteUnknown) }
-            recorder = audio; active = entry; recording = true; paused = false
+            recorder = audio; active = entry; recording = true; paused = false; elapsed = entry.duration
             beginTicker()
         } catch { self.error = error.localizedDescription }
     }
 
+    private func undoUnstartedSegment(_ reserved: AudioSession, url: URL) async throws {
+        guard let last = reserved.segments.indices.last else { throw WorkspaceFailure.staleRevision }
+        let duration = Self.recordedDuration(at: url)
+        if duration == 0 || !FileManager.default.fileExists(atPath: url.path) {
+            active = try await workspace.rollBackEmptyRecording(reserved.id, file: reserved.segments[last].file,
+                expectedRevision: reserved.revision ?? 0)
+        } else {
+            // An unreadable, nonempty file can still contain the student's voice.
+            var interrupted = reserved
+            interrupted.segments[last].duration = duration ?? 0
+            interrupted.segments[last].endReason = "Avvio interrotto"
+            interrupted.state = "paused"
+            interrupted.revision = (reserved.revision ?? 0) + 1
+            try await workspace.saveSession(interrupted)
+            active = interrupted
+        }
+        paused = active != nil; elapsed = active?.duration ?? 0
+        sessions = try await workspace.catalog().sessions
+    }
+
     func pause(reason: String = "Pausa") async {
         guard recording, var entry = active, !entry.segments.isEmpty else { return }
-        let duration = max(recorder?.currentTime ?? 0, entry.segments[entry.segments.count - 1].duration)
+        let url = recorder?.url
+        var duration = max(recorder?.currentTime ?? 0, entry.segments[entry.segments.count - 1].duration)
         recorder?.stop(); recorder = nil
+        releaseAudio()
+        if let url, let measured = Self.recordedDuration(at: url) { duration = max(duration, measured) }
         entry.segments[entry.segments.count - 1].duration = duration
         entry.segments[entry.segments.count - 1].endReason = reason
         entry.state = "paused"
@@ -201,13 +316,12 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         defer { transitioning = false; if let compressedID { startCompression(compressedID) } }
         if recording { await pause(reason: "Fine registrazione") }
         guard var entry = active else { return }
+        if playingSessionID == entry.id { stopPlayback() }
         entry.state = "finished"
         entry.revision = (entry.revision ?? 0) + 1
         guard await persist(entry) else { return }
         active = nil; paused = false
         compressedID = entry.id
-        do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-        catch { self.error = error.localizedDescription }
     }
 
     private func persist(_ entry: AudioSession) async -> Bool {
@@ -218,18 +332,38 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         } catch { self.error = "Audio conservato sul dispositivo, ma indice non salvato: \(error.localizedDescription)"; return false }
     }
 
-    func play(_ session: AudioSession, at seconds: Double = 0) async {
+    func play(_ requested: AudioSession, at seconds: Double = 0) async {
+        guard !closed, !suspended, !transitioning, seconds.isFinite else { return }
         guard compressionTask == nil, compressingSessionID == nil else { error = "Attendi o metti in pausa la compressione prima dell’ascolto."; return }
-        guard session.trashedAt == nil else { error = "Ripristina la registrazione dal cestino prima di ascoltarla."; return }
         guard !recording else { error = "Metti in pausa la registrazione prima di riprodurre."; return }
+        // An ink tap can pass the snapshot from before pause, missing the last
+        // part. Always resolve the committed media paths and current trash state.
+        guard let session = active?.id == requested.id ? active : sessions.first(where: { $0.id == requested.id }),
+              session.trashedAt == nil else {
+            error = "La registrazione non è disponibile. Controlla il cestino audio."; return
+        }
+        guard let index = session.segments.firstIndex(where: { $0.duration > 0 && seconds < $0.start + $0.duration }) else {
+            if playingSessionID == session.id { stopPlayback(); playback = session.duration }
+            if session.duration <= 0 { error = "Questa registrazione non contiene audio riproducibile." }
+            return
+        }
+        let offset = max(0, seconds - session.segments[index].start)
+        if playingSessionID == session.id, playingIndex == index, let player, player.isPlaying {
+            player.currentTime = offset
+            playback = session.segments[index].start + offset
+            return
+        }
+        guard acquireAudio() else { return }
         do {
-            stopPlayback()
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playback); try audio.setActive(true)
-            guard let index = session.segments.firstIndex(where: { seconds < $0.start + $0.duration })
-                    ?? session.segments.indices.last else { return }
+            clearPlayer()
             playingSessionID = session.id; playingIndex = index
-            try await playSegment(session, index: index, offset: max(0, seconds - session.segments[index].start))
+            if !deviceActive {
+                let audio = AVAudioSession.sharedInstance()
+                try audio.setCategory(.playback); try audio.setActive(true)
+                deviceActive = true
+            }
+            error = nil
+            try await playSegment(session, index: index, offset: offset)
             beginTicker()
         } catch is CancellationError { }
         catch { self.error = error.localizedDescription; stopPlayback() }
@@ -264,39 +398,57 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         } catch { self.error = error.localizedDescription }
     }
 
+    func canEditBookmarks(_ id: UUID) -> Bool {
+        !closed && !transitioning && transcribingSessionID == nil && notesSessionID != id
+            && compressionTask == nil && compressingSessionID == nil
+            && (!recording || active?.id == id)
+    }
+
     func addBookmark(sessionID: UUID? = nil, title: String = "Momento importante") async {
-        guard transcribingSessionID == nil else { error = "Attendi il termine della trascrizione per aggiungere un segnalibro."; return }
-        let id = sessionID ?? active?.id ?? playingSessionID
-        guard let id else { return }
-        guard notesSessionID != id else { error = "Attendi il termine della sbobina per aggiungere un segnalibro."; return }
+        guard let id = sessionID ?? playingSessionID ?? active?.id, canEditBookmarks(id) else { return }
         let entry = active?.id == id ? active : sessions.first { $0.id == id }
-        guard var value = entry, (value.bookmarks?.count ?? 0) < 1000 else { return }
-        let seconds = active?.id == id ? (recordingAnchor?.1 ?? elapsed) : playingSessionID == id ? playback : 0
-        if recording, let last = value.segments.indices.last { value.segments[last].duration = max(value.segments[last].duration, recorder?.currentTime ?? 0) }
-        value.bookmarks = (value.bookmarks ?? []) + [AudioBookmark(title: String(title.prefix(120)), seconds: min(value.duration, max(0, seconds)))]
+        guard var value = entry, value.trashedAt == nil, (value.bookmarks?.count ?? 0) < 1000 else { return }
+        let seconds: Double
+        if playingSessionID == id {
+            if let player, value.segments.indices.contains(playingIndex) {
+                seconds = value.segments[playingIndex].start + player.currentTime
+            } else { seconds = playback }
+        } else if active?.id == id {
+            seconds = recordingAnchor?.1 ?? elapsed
+            if recording, let last = value.segments.indices.last {
+                value.segments[last].duration = max(value.segments[last].duration, seconds - value.segments[last].start)
+            }
+        } else { seconds = 0 }
+        do {
+            let name = try LibraryName.validated(title)
+            let stamp = min(value.duration, max(0, seconds))
+            value.bookmarks = (value.bookmarks ?? []) + [AudioBookmark(title: name, seconds: stamp)]
+        } catch { self.error = error.localizedDescription; return }
         value.revision = (value.revision ?? 0) + 1
         if active?.id == id { active = value }
         _ = await persist(value)
     }
 
     func removeBookmark(_ bookmark: AudioBookmark, sessionID: UUID) async {
-        guard transcribingSessionID == nil, notesSessionID != sessionID, var value = active?.id == sessionID ? active : sessions.first(where: { $0.id == sessionID }) else { return }
+        guard canEditBookmarks(sessionID), var value = active?.id == sessionID ? active : sessions.first(where: { $0.id == sessionID }),
+              value.trashedAt == nil, value.bookmarks?.contains(where: { $0.id == bookmark.id }) == true else { return }
         value.bookmarks?.removeAll { $0.id == bookmark.id }; value.revision = (value.revision ?? 0) + 1
         if active?.id == sessionID { active = value }
         _ = await persist(value)
     }
 
     func renameBookmark(_ bookmarkID: UUID, sessionID: UUID, title: String) async {
-        guard transcribingSessionID == nil, notesSessionID != sessionID, var value = active?.id == sessionID ? active : sessions.first(where: { $0.id == sessionID }),
-              let i = value.bookmarks?.firstIndex(where: { $0.id == bookmarkID }) else { return }
+        guard canEditBookmarks(sessionID), var value = active?.id == sessionID ? active : sessions.first(where: { $0.id == sessionID }),
+              value.trashedAt == nil, let i = value.bookmarks?.firstIndex(where: { $0.id == bookmarkID }) else { return }
         do {
             value.bookmarks?[i].title = try LibraryName.validated(title); value.revision = (value.revision ?? 0) + 1
             if active?.id == sessionID { active = value }; _ = await persist(value)
         } catch { self.error = error.localizedDescription }
     }
 
-    func importAudio(_ source: URL) async {
-        guard canTranscribe, transcribingSessionID == nil else { return }
+    @discardableResult
+    func importAudio(_ source: URL) async -> Bool {
+        guard canTranscribe, transcribingSessionID == nil else { return false }
         transitioning = true; defer { transitioning = false }
         let scoped = source.startAccessingSecurityScopedResource(); defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         do {
@@ -305,10 +457,20 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
             let session = try await workspace.importAudio(from: source, duration: duration, title: source.deletingPathExtension().lastPathComponent)
             sessions = try await workspace.catalog().sessions
             transcriptionStatusSessionID = session.id; transcriptionStatus = "Audio importato. Puoi riprodurlo o trascriverlo sul dispositivo."
-        } catch { self.error = error.localizedDescription }
+            return true
+        } catch { self.error = error.localizedDescription; return false }
     }
 
-    func stopPlayback() { playbackGeneration = UUID(); player?.stop(); player = nil; playingSessionID = nil }
+    private func clearPlayer() {
+        playbackGeneration = UUID()
+        player?.stop(); player = nil; playingSessionID = nil
+    }
+
+    func stopPlayback() {
+        guard playingSessionID != nil || player != nil else { return }
+        clearPlayer()
+        releaseAudio()
+    }
 
     func skipPlayback(by seconds: Double) async {
         guard seconds.isFinite, let id = playingSessionID, let session = sessions.first(where: { $0.id == id }) else { return }
@@ -359,26 +521,41 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         Task { @MainActor [weak self] in
             guard let self, let currentPlayer = self.player, ObjectIdentifier(currentPlayer) == finishedPlayer, let id = self.playingSessionID,
                   let entry = self.sessions.first(where: { $0.id == id }) else { return }
-            let next = self.playingIndex + 1
-            guard flag, entry.segments.indices.contains(next) else { self.stopPlayback(); return }
+            guard flag, let next = entry.segments.indices.first(where: {
+                $0 > self.playingIndex && entry.segments[$0].duration > 0
+            }) else {
+                if flag { self.playback = entry.duration }
+                self.stopPlayback()
+                return
+            }
             do { try await self.playSegment(entry, index: next, offset: 0) }
             catch is CancellationError { }
             catch { self.error = error.localizedDescription; self.stopPlayback() }
         }
     }
 
+    // AVFoundation can deliver a stop/error from the previous segment after
+    // the student has already tapped Resume. Never stop the new device then.
+    func recordingStopped(_ id: ObjectIdentifier, reason: String, message: String) async {
+        guard recording, let recorder, ObjectIdentifier(recorder) == id else { return }
+        await pause(reason: reason)
+        if !recording, !closed, error == nil { error = message }
+    }
+
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        let id = ObjectIdentifier(recorder)
         let message = error?.localizedDescription ?? "Errore durante la registrazione."
         Task { @MainActor [weak self] in
-            await self?.pause(reason: "Errore registrazione"); self?.error = message
+            await self?.recordingStopped(id, reason: "Errore registrazione", message: message)
         }
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        guard !flag else { return }
+        let id = ObjectIdentifier(recorder)
+        let message = flag ? "Registrazione arrestata. Premi Riprendi per continuare."
+            : "La registrazione si è interrotta. Controlla lo spazio disponibile prima di riprendere."
         Task { @MainActor [weak self] in
-            await self?.pause(reason: "Registrazione interrotta")
-            self?.error = "La registrazione si è interrotta. Controlla lo spazio disponibile prima di riprendere."
+            await self?.recordingStopped(id, reason: "Registrazione interrotta", message: message)
         }
     }
 
