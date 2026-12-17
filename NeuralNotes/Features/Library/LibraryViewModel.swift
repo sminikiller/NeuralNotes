@@ -18,11 +18,134 @@ struct CatalogRecoveryItem: Identifiable {
     var id: UUID { notebook.id }
 }
 
+/// One snapshot for sidebar order, destination menus and subtree searches.
+/// Building the flat list must not repeatedly scan all folders or recurse on deep trees.
+struct LibraryFolderTree {
+    let folders: [LibraryFolder]
+    private let byID: [UUID: LibraryFolder]
+    private let children: [UUID?: [LibraryFolder]]
+    let rows: [(folder: LibraryFolder, depth: Int)]
+
+    init(_ folders: [LibraryFolder] = []) {
+        self.folders = folders
+        byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let groups = Dictionary(grouping: folders, by: \.parentID)
+        children = groups
+        var stack = (groups[nil] ?? []).reversed().map { ($0, 0) }
+        var result: [(LibraryFolder, Int)] = []
+        var visited = Set<UUID>()
+        while let (folder, depth) = stack.popLast() {
+            guard visited.insert(folder.id).inserted else { continue }
+            result.append((folder, depth))
+            for child in (groups[folder.id] ?? []).reversed() { stack.append((child, depth + 1)) }
+        }
+        rows = result
+    }
+
+    subscript(id: UUID) -> LibraryFolder? { byID[id] }
+
+    func path(_ id: UUID) -> String {
+        var titles: [String] = []
+        var current = byID[id]
+        var visited = Set<UUID>()
+        while let folder = current, visited.insert(folder.id).inserted {
+            titles.append(folder.title)
+            current = folder.parentID.flatMap { byID[$0] }
+        }
+        return titles.reversed().joined(separator: " › ")
+    }
+
+    func survivingAncestor(of id: UUID, in next: Self) -> UUID? {
+        var candidate: UUID? = id
+        var visited = Set<UUID>()
+        while let current = candidate, visited.insert(current).inserted {
+            if next[current] != nil { return current }
+            candidate = byID[current]?.parentID
+        }
+        return nil
+    }
+
+    func subtree(_ id: UUID) -> Set<UUID> {
+        guard byID[id] != nil else { return [] }
+        var ids = Set<UUID>(), pending = [id]
+        while let next = pending.popLast() {
+            guard ids.insert(next).inserted else { continue }
+            for child in children[next] ?? [] { pending.append(child.id) }
+        }
+        return ids
+    }
+}
+
+/// Keep the initial values with the form. SwiftUI can supply a newer notebook to
+/// the sheet while its text field and pickers still contain the original values.
+struct LibraryNotebookDraft {
+    private(set) var original: Notebook?
+    var title: String
+    var folderID: UUID?
+    var cover: NotebookCover
+
+    init(notebook: Notebook?, currentFolderID: UUID?, newCover: NotebookCover) {
+        original = notebook
+        title = notebook?.title ?? ""
+        folderID = notebook == nil ? currentFolderID : notebook?.folderID
+        cover = notebook?.cover ?? newCover
+    }
+
+    /// Retain explicit edits and report the current values of conflicting fields.
+    mutating func reconcile(with latest: Notebook, tree: LibraryFolderTree) -> [String] {
+        guard let old = original, latest.id == old.id else { return [] }
+        var conflicts: [String] = []
+        if title == old.title { title = latest.title }
+        else if latest.title != old.title && latest.title != title { conflicts.append("Nome attuale «\(latest.title)»") }
+        if cover == old.cover { cover = latest.cover }
+        else if latest.cover != old.cover && latest.cover != cover { conflicts.append("Copertina attuale «\(latest.cover.title)»") }
+        if folderID == old.folderID { folderID = latest.folderID }
+        else if latest.folderID != old.folderID && latest.folderID != folderID {
+            let path = latest.folderID.map { tree.path($0) } ?? "Nessuna cartella"
+            conflicts.append("Destinazione attuale «\(path)»")
+        }
+        original = latest
+        return conflicts
+    }
+}
+
+struct LibraryFormIssue: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Colors and the recent list belong to the installation. Windows share them,
+/// but keep independent selections, searches and notebook drafts.
+@MainActor @Observable
+final class LibraryPreferences {
+    static let shared = LibraryPreferences(defaults: .standard)
+    private let defaults: UserDefaults
+    private(set) var colors: [String: String]
+    var recentIDs: [UUID]
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        colors = defaults.dictionary(forKey: "library.folderColors") as? [String: String] ?? [:]
+        recentIDs = defaults.stringArray(forKey: "library.recentNotebookIDs")?.compactMap(UUID.init(uuidString:)) ?? []
+    }
+
+    func setColor(_ color: NotebookCover?, id: UUID) {
+        colors[id.uuidString] = color?.rawValue
+        defaults.set(colors, forKey: "library.folderColors")
+    }
+
+    func markOpened(_ id: UUID) {
+        recentIDs = [id] + Array(recentIDs.lazy.filter { $0 != id }.prefix(11))
+        defaults.set(recentIDs.map(\.uuidString), forKey: "library.recentNotebookIDs")
+    }
+}
+
 @MainActor @Observable
 final class LibraryViewModel {
     private let repository: any LibraryRepository
     private(set) var notebooks: [Notebook] = []
-    private(set) var folders: [LibraryFolder] = []
+    private(set) var folderTree = LibraryFolderTree()
+    var folders: [LibraryFolder] { folderTree.folders }
     private(set) var trash: [Notebook] = []
     var scope: LibraryScope? = .all
     var query = ""
@@ -34,27 +157,31 @@ final class LibraryViewModel {
     var importing = false
     var coverRevision = 0
     var organization: [UUID: NotebookOrganization] = [:]
-    // Appearance belongs to this library installation, not the SwiftData schema.
-    var folderColors: [String: String] = UserDefaults.standard.dictionary(forKey: "library.folderColors") as? [String: String] ?? [:]
-    func folderColor(_ id: UUID) -> NotebookCover? { folderColors[id.uuidString].flatMap(NotebookCover.init(rawValue:)) }
+    private let preferences: LibraryPreferences
+    func folderColor(_ id: UUID) -> NotebookCover? {
+        preferences.colors[id.uuidString].flatMap(NotebookCover.init(rawValue:))
+    }
+
     func setFolderColor(_ color: NotebookCover?, id: UUID) {
-        guard folders.contains(where: { $0.id == id }) else { return }
-        folderColors[id.uuidString] = color?.rawValue
-        UserDefaults.standard.set(folderColors, forKey: "library.folderColors")
+        guard folderTree[id] != nil else { return }
+        preferences.setColor(color, id: id)
     }
     var allTags: [String] { Array(Set(organization.values.flatMap(\.tags))).sorted() }
-    var recentIDs: [UUID] = UserDefaults.standard.stringArray(forKey: "library.recentNotebookIDs")?.compactMap(UUID.init(uuidString:)) ?? []
+    var recentIDs: [UUID] {
+        get { preferences.recentIDs }
+        set { preferences.recentIDs = newValue }
+    }
     func recentNotebooks(in visible: [Notebook]) -> [Notebook] {
         guard !recentIDs.isEmpty, !visible.isEmpty else { return [] }
         let available = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
         return Array(recentIDs.lazy.compactMap { available[$0] }.prefix(5))
     }
-    func markOpened(_ notebook: Notebook) {
-        recentIDs.removeAll { $0 == notebook.id }; recentIDs.insert(notebook.id, at: 0); recentIDs = Array(recentIDs.prefix(12))
-        UserDefaults.standard.set(recentIDs.map(\.uuidString), forKey: "library.recentNotebookIDs")
-    }
+    func markOpened(_ notebook: Notebook) { preferences.markOpened(notebook.id) }
 
-    init(repository: any LibraryRepository) { self.repository = repository }
+    init(repository: any LibraryRepository, preferences: LibraryPreferences? = nil) {
+        self.repository = repository
+        self.preferences = preferences ?? .shared
+    }
 
     var currentFolderID: UUID? {
         if case .folder(let id) = scope ?? .all { return id }
@@ -69,7 +196,7 @@ final class LibraryViewModel {
         case .inbox: return "Inbox"
         case .tag(let tag): return "#" + tag
         case .trash: return "Cestino"
-        case .folder(let id): return folders.first { $0.id == id }?.title ?? "Cartella"
+        case .folder(let id): return folderTree[id]?.title ?? "Cartella"
         }
     }
 
@@ -99,18 +226,9 @@ final class LibraryViewModel {
         }
     }
 
-    var folderRows: [(folder: LibraryFolder, depth: Int)] {
-        var result: [(LibraryFolder, Int)] = []
-        var visited = Set<UUID>()
-        func appendChildren(of parent: UUID?, depth: Int) {
-            for folder in folders where folder.parentID == parent && !visited.contains(folder.id) {
-                visited.insert(folder.id)
-                result.append((folder, depth))
-                appendChildren(of: folder.id, depth: depth + 1)
-            }
-        }
-        appendChildren(of: nil, depth: 0)
-        return result
+    func missingDestination(_ id: UUID?) -> Bool {
+        guard let id else { return false }
+        return folderTree[id] == nil
     }
 
     func reload() throws {
@@ -118,8 +236,16 @@ final class LibraryViewModel {
         let newFolders = try repository.folders()
         let deleted = try repository.trashedNotebooks()
         notebooks = newNotebooks
-        folders = newFolders
-        folderColors = UserDefaults.standard.dictionary(forKey: "library.folderColors") as? [String: String] ?? [:]
+        if newFolders != folders {
+            let next = LibraryFolderTree(newFolders)
+            // The previous tree is the only record of a removed folder's ancestors.
+            if let id = currentFolderID, next[id] == nil {
+                scope = folderTree.survivingAncestor(of: id, in: next).map(LibraryScope.folder) ?? .all
+            }
+            folderTree = next
+        } else if missingDestination(currentFolderID) {
+            scope = .all
+        }
         trash = deleted
         // Keep undo tied to this deletion, even if another window restores
         // and then deletes the same notebook again before this window refreshes.
@@ -142,17 +268,32 @@ final class LibraryViewModel {
         catch { errorMessage = error.localizedDescription; return false }
     }
 
-    func create(title: String, cover: NotebookCover, folderID: UUID?, template: PageTemplate? = nil) -> Bool {
-        perform {
-            _ = try repository.createNotebook(title: title, folderID: folderID, cover: cover, template: template)
-            // Keep the new notebook visible even when creation started from Favorites/search.
-            scope = folderID.map(LibraryScope.folder) ?? .all
+    func saveNotebook(_ draft: inout LibraryNotebookDraft, template: PageTemplate? = nil) throws {
+        draft.title = try LibraryName.validated(draft.title)
+        if loadedRevision != LibraryRevision.shared.value { try reload() }
+        if let original = draft.original {
+            guard let current = notebooks.first(where: { $0.id == original.id }) else {
+                throw LibraryFailure.missingItem
+            }
+            let conflicts = draft.reconcile(with: current, tree: folderTree)
+            if !conflicts.isEmpty {
+                throw LibraryFormIssue(message: "Il quaderno è cambiato in un’altra finestra.\n"
+                    + conflicts.joined(separator: "\n")
+                    + "\nControlla i campi prima di salvare di nuovo. Le tue modifiche sono ancora nel modulo.")
+            }
+        }
+        guard !missingDestination(draft.folderID) else {
+            throw LibraryFormIssue(message: "La cartella è stata eliminata. Scegli una nuova destinazione.")
+        }
+        if let notebook = draft.original {
+            try repository.updateNotebook(id: notebook.id, title: draft.title, folderID: draft.folderID, cover: draft.cover)
+        } else {
+            let created = try repository.createNotebook(title: draft.title, folderID: draft.folderID, cover: draft.cover, template: template)
+            draft = LibraryNotebookDraft(notebook: created, currentFolderID: nil, newCover: created.cover)
+            scope = created.folderID.map(LibraryScope.folder) ?? .all
             query = ""
         }
-    }
-
-    func update(_ notebook: Notebook, title: String, cover: NotebookCover, folderID: UUID?) -> Bool {
-        perform { try repository.updateNotebook(id: notebook.id, title: title, folderID: folderID, cover: cover) }
+        try reload()
     }
 
     func loadOrganization() async {
@@ -197,8 +338,8 @@ final class LibraryViewModel {
 
     func duplicate(_ notebook: Notebook) async {
         do {
-            _ = try await repository.duplicateNotebook(id: notebook.id)
-            scope = notebook.folderID.map(LibraryScope.folder) ?? .all
+            let copy = try await repository.duplicateNotebook(id: notebook.id)
+            scope = copy.folderID.map(LibraryScope.folder) ?? .all
             query = ""
             try reload()
         } catch { errorMessage = error.localizedDescription }
@@ -218,6 +359,8 @@ final class LibraryViewModel {
     private func importFile(_ url: URL) async throws {
         guard !importing else { throw LibraryFailure.recoveryRequired("Un’importazione è già in corso.") }
         importing = true; defer { importing = false }
+        // The file picker can return before the other scene's revision notification.
+        if loadedRevision != LibraryRevision.shared.value { try reload() }
         let notebook = try await repository.importNotebook(from: url, folderID: currentFolderID)
         scope = notebook.folderID.map(LibraryScope.folder) ?? .all; query = ""
         try reload()
@@ -235,18 +378,29 @@ final class LibraryViewModel {
     }
 
     func createFolder(title: String, parentID: UUID?) -> Bool {
-        perform { try repository.createFolder(title: title, parentID: parentID) }
+        guard refresh() else { return false }
+        guard !missingDestination(parentID) else {
+            errorMessage = "La cartella è stata eliminata. Scegli una nuova destinazione."
+            return false
+        }
+        return perform { try repository.createFolder(title: title, parentID: parentID) }
     }
 
     func renameFolder(_ folder: LibraryFolder, title: String) -> Bool {
-        perform { try repository.renameFolder(id: folder.id, title: title) }
+        guard refresh() else { return false }
+        guard let current = folderTree[folder.id] else {
+            errorMessage = LibraryFailure.missingItem.localizedDescription
+            return false
+        }
+        guard current.title == folder.title || current.title == title else {
+            errorMessage = "La cartella ora si chiama «\(current.title)». Controlla il nome prima di salvare di nuovo."
+            return false
+        }
+        return perform { try repository.renameFolder(id: folder.id, title: title) }
     }
 
     func deleteFolder(_ folder: LibraryFolder) {
-        perform {
-            try repository.deleteFolder(id: folder.id)
-            if currentFolderID == folder.id { scope = .all }
-        }
+        perform { try repository.deleteFolder(id: folder.id) }
     }
 
     func open(_ notebook: Notebook) throws -> DocumentManifest {
@@ -311,12 +465,7 @@ final class LibraryViewModel {
     }
 
     func notebooksInFolderTree(_ id: UUID) -> [Notebook] {
-        var ids: Set<UUID> = [id]
-        var previousCount = 0
-        while previousCount != ids.count {
-            previousCount = ids.count
-            for folder in folders where folder.parentID.map({ ids.contains($0) }) == true { ids.insert(folder.id) }
-        }
+        let ids = folderTree.subtree(id)
         return notebooks.filter { $0.folderID.map { ids.contains($0) } == true }
     }
 }

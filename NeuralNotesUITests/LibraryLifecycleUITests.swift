@@ -3,6 +3,80 @@ import UIKit
 
 final class LibraryLifecycleUITests: XCTestCase {
     @MainActor
+    func testNestedFolderPathIsVisibleWhenChoosingAndReopeningANotebook() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = orientation }
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage"]
+        app.launch()
+        let create = app.buttons["newNotebookButton"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+
+        func chooseDestination(_ path: String) {
+            let picker = app.descendants(matching: .any).matching(identifier: "libraryDestinationPicker").firstMatch
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            picker.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label == %@", path)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+
+        for title in ["Corso", "Esami"] {
+            let addFolder = app.buttons["newFolderButton"].firstMatch
+            if !addFolder.waitForExistence(timeout: 3) || !addFolder.isHittable {
+                let showSidebar = app.buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@", "ToggleSidebar", "Mostra barra laterale")).firstMatch
+                XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
+                showSidebar.tap()
+            }
+            XCTAssertTrue(addFolder.waitForExistence(timeout: 5))
+            addFolder.tap()
+            let name = app.textFields["folderNameField"]
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            if title == "Esami" { chooseDestination("Corso") }
+            name.tap()
+            name.typeText(title)
+            app.buttons["saveFolderButton"].tap()
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: name)], timeout: 6)
+        }
+
+        create.tap()
+        let name = app.textFields["notebookNameField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        chooseDestination("Corso › Esami")
+        name.tap()
+        name.typeText("Calcolo")
+        let form = XCTAttachment(screenshot: app.screenshot())
+        form.name = "library-folder-destination"
+        form.lifetime = .keepAlways
+        add(form)
+        app.buttons["saveNotebookButton"].tap()
+        let book = app.buttons.matching(NSPredicate(format: "label == %@", "Calcolo")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["libraryCollectionTitle"].label, "Esami")
+        let originalID = book.identifier
+        XCTAssertTrue(originalID.hasPrefix("notebook-"))
+        XCTAssertEqual(book.value as? String, "Cartella Corso › Esami")
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        let reloaded = app.buttons[originalID]
+        XCTAssertTrue(reloaded.waitForExistence(timeout: 10))
+        XCTAssertEqual(reloaded.value as? String, "Cartella Corso › Esami")
+        XCTAssertEqual(app.staticTexts["libraryCollectionTitle"].label, "La tua libreria")
+        let after = XCTAttachment(screenshot: app.screenshot())
+        after.name = "library-folder-reopened"
+        after.lifetime = .keepAlways
+        add(after)
+        reloaded.tap()
+        XCTAssertTrue(app.staticTexts["openedNotebookTitle"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["openedNotebookTitle"].label, "Calcolo")
+    }
+
+    @MainActor
     func testTrashRestoreDismissesUndoAndKeepsTheOriginalNotebook() {
         continueAfterFailure = false
         let device = XCUIDevice.shared

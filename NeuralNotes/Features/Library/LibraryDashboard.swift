@@ -34,11 +34,17 @@ struct LibraryDashboard: View {
                                     LibraryNotebookCover(notebook: notebook, library: library, compact: true)
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(notebook.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                        if let id = notebook.folderID {
+                                            Text(library.folderTree.path(id)).font(.caption).foregroundStyle(.secondary)
+                                                .lineLimit(1).truncationMode(.middle)
+                                        }
                                         Label("Apri subito", systemImage: "arrow.up.right").font(.caption).foregroundStyle(Brand.accent)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
                                 }.padding(12).frame(width: 230).frame(minHeight: 84)
                                     .background(Brand.surface, in: RoundedRectangle(cornerRadius: 18))
-                            }.buttonStyle(.plain).accessibilityLabel("Riprendi \(notebook.title)").accessibilityIdentifier("resume-\(notebook.id)")
+                            }.buttonStyle(.plain).accessibilityLabel("Riprendi \(notebook.title)")
+                                .accessibilityValue(Text(notebook.folderID.map { library.folderTree.path($0) } ?? ""))
+                                .accessibilityIdentifier("resume-\(notebook.id)")
                         }
                     }
                 }

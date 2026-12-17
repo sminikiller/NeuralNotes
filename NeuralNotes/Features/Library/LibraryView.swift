@@ -223,11 +223,15 @@ struct LibraryView: View {
                 Label("Cestino", systemImage: "trash").tag(LibraryScope.trash).accessibilityIdentifier("libraryTrash")
             }
             Section {
-                ForEach(model.folderRows, id: \.folder.id) { row in
+                ForEach(model.folderTree.rows, id: \.folder.id) { row in
                     Label { Text(row.folder.title) } icon: { Image(systemName: "folder.fill").foregroundStyle(model.folderColor(row.folder.id)?.color ?? Brand.accent) }
                         .padding(.leading, CGFloat(min(row.depth, 6)) * 12)
                         .tag(LibraryScope.folder(row.folder.id))
-                        .accessibilityLabel("Cartella \(row.folder.title), livello \(row.depth + 1)")
+                        .accessibilityLabel("Cartella \(model.folderTree.path(row.folder.id)), livello \(row.depth + 1)")
+                        .accessibilityIdentifier("libraryFolder-\(row.folder.id)")
+                        .accessibilityAction(named: "Nuova sottocartella") { sheet = .createFolder(row.folder.id) }
+                        .accessibilityAction(named: "Rinomina cartella") { sheet = .renameFolder(row.folder) }
+                        .accessibilityAction(named: "Elimina cartella") { pendingFolderDeletion = row.folder }
                         .contextMenu {
                             Button("Nuova sottocartella", systemImage: "folder.badge.plus") { sheet = .createFolder(row.folder.id) }
                             Button("Rinomina", systemImage: "pencil") { sheet = .renameFolder(row.folder) }
@@ -280,6 +284,8 @@ struct LibraryView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(model.title).font(.largeTitle.bold())
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("libraryCollectionTitle")
                         Text(visible.count == 1 ? "1 quaderno" : "\(visible.count) quaderni")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -426,6 +432,7 @@ struct LibraryView: View {
 
     private func notebookStatus(_ notebook: Notebook) -> String {
         var labels: [String] = []
+        if let id = notebook.folderID { labels.append("Cartella \(model.folderTree.path(id))") }
         if notebook.isFavorite { labels.append("Preferito") }
         if let organization = model.organization[notebook.id] {
             if organization.pinned { labels.append("In primo piano") }
@@ -444,6 +451,10 @@ struct LibraryView: View {
                 Text(notebook.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
                 if model.organization[notebook.id]?.pinned == true { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Brand.accent) }
                 if notebook.isFavorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(Brand.accent) }
+            }
+            if let id = notebook.folderID, model.currentFolderID == nil {
+                Label(model.folderTree.path(id), systemImage: "folder")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             if let tags = model.organization[notebook.id]?.tags, !tags.isEmpty {
                 Text(tags.prefix(3).map { "#" + $0 }.joined(separator: "  ")).font(.caption2).foregroundStyle(Brand.accent).lineLimit(1)
