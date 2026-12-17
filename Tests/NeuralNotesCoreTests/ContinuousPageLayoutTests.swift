@@ -18,6 +18,33 @@ final class ContinuousPageLayoutTests: XCTestCase {
         XCTAssertNil(layout.page(atX: 200, y: 805))
         XCTAssertEqual(layout.page(atX: 400, y: 900), b.id)
     }
+    func testLongStripQueriesAgreeWithTheFirstVisibleFrameAtEdgesGapsAndTies() throws {
+        let pages = (0..<1500).map { index in
+            var page = PageSnapshot()
+            page.width = index.isMultiple(of: 2) ? 420 : 600
+            page.height = index.isMultiple(of: 3) ? 700 : 800
+            return page
+        }
+        let layout = ContinuousPageLayout(pages: pages)
+        for i in [0, 1, 748, 1498, 1499] {
+            let frame = layout.frames[i]
+            XCTAssertEqual(layout.frame(pages[i].id), frame)
+            XCTAssertEqual(layout.page(atX: frame.x, y: frame.maxY), frame.id)
+            XCTAssertNil(layout.page(atX: frame.x - 1, y: frame.y))
+            XCTAssertNil(layout.page(atX: 300, y: frame.maxY + 1))
+            XCTAssertNil(layout.mostVisible(top: frame.maxY, height: layout.gap))
+            XCTAssertEqual(layout.mostVisible(top: frame.maxY - 100, height: layout.gap + 200), frame.id)
+            if i + 1 < pages.count {
+                XCTAssertEqual(layout.mostVisible(top: frame.maxY - 100, height: layout.gap + 201), pages[i + 1].id)
+            }
+        }
+        var same = pages[0]; same.height = 10
+        let touching = ContinuousPageLayout(pages: [pages[0], same], gap: 0)
+        XCTAssertEqual(touching.frame(same.id), touching.frames[0])
+        XCTAssertNil(touching.page(atX: 300, y: .nan))
+        XCTAssertNil(layout.frame(UUID()))
+    }
+
     func testVisiblePageFollowsViewportWithoutQuantizingTheOffset() {
         let pages = (0..<3).map { _ in PageSnapshot() }
         let layout = ContinuousPageLayout(pages: pages)

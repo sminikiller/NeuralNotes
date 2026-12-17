@@ -444,6 +444,40 @@ final class EditorIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testContinuousLayoutTracksLivePaperSizeAndOrderIndependentlyOfInk() async throws {
+        try await withEditor { model in
+            defer { UserDefaults.standard.removeObject(forKey: "editor.navigation.\(model.workspace.documentID)") }
+            let first = try XCTUnwrap(model.page)
+            await model.addPage()
+            let last = try XCTUnwrap(model.page)
+            model.pageNavigation = .vertical
+            let host = CanvasHost(canvas: model.canvas)
+            let flow = ContinuousCanvasFlow(host: host, model: model)
+            let order = model.pageOrder.identity
+            for _ in 0..<25 { _ = flow.updateSource() }
+            XCTAssertEqual(flow.layoutBuilds, 1)
+            model.page?.height = last.height + 80
+            _ = flow.updateSource()
+            XCTAssertEqual(flow.layout.frame(last.id)?.height, last.height + 80)
+            model.page = last
+            _ = flow.updateSource()
+            XCTAssertEqual(flow.layout.frame(last.id)?.height, last.height)
+            var resized = first; resized.height += 140
+            model.updateStoredPages([resized])
+            _ = flow.updateSource()
+            XCTAssertEqual(flow.layout.frame(last.id)?.y, resized.height + flow.layout.gap)
+            XCTAssertEqual(model.pageOrder.identity, order)
+            model.pages = [last, resized]
+            _ = flow.updateSource()
+            XCTAssertNotEqual(model.pageOrder.identity, order)
+            XCTAssertEqual(model.pageOrder[last.id], 0)
+            XCTAssertEqual(model.storedPage(first.id), resized)
+            XCTAssertEqual(flow.layout.frame(last.id)?.y, 0)
+            XCTAssertEqual(flow.layout.frame(first.id)?.y, last.height + flow.layout.gap)
+        }
+    }
+
+    @MainActor
     func testContinuousScrollRebasePreservesScreenPositionAndPageLocalInk() async throws {
         try await withEditor { model in
             let key = "editor.navigation.\(model.workspace.documentID)"

@@ -23,16 +23,86 @@ protocol EditorPagePresenter: AnyObject {
     func presentPage(_ target: PageSnapshot, load: @MainActor () async throws -> Void) async throws
 }
 
+/// Page numbers and scrubber identity change with the order, never with ink.
+struct EditorPageOrder {
+    let identity = UUID()
+    let ids: [UUID]
+    private let positions: [UUID: Int]
+
+    init(_ ids: [UUID]) {
+        self.ids = ids
+        positions = Dictionary(zip(ids, ids.indices), uniquingKeysWith: { first, _ in first })
+    }
+
+    subscript(_ id: UUID) -> Int? { positions[id] }
+}
+
 @MainActor @Observable
 final class EditorViewModel {
     let workspace: DocumentWorkspace
     @ObservationIgnored private(set) var canvas = PKCanvasView()
     @ObservationIgnored weak var pagePresenter: (any EditorPagePresenter)?
     @ObservationIgnored let scrubThumbnails = ScrubThumbnailCache()
-    var pages: [PageSnapshot] = [] {
-        didSet { studyPagesRevision &+= 1; cachedStudyFiles = nil }
-    }
+    private var storedPages: [PageSnapshot] = []
+    private(set) var pageOrder = EditorPageOrder([])
+    private(set) var pageLayoutRevision: UInt64 = 0
     private(set) var studyPagesRevision: UInt64 = 0
+    @ObservationIgnored private(set) var studyUpdatedIndices: [Int]?
+
+    // Bulk replacements include import, deletion, reordering and disk history.
+    // Individual saves take the narrow path below, without copying the list
+    // into the PDF inspector or invalidating the entire document on each save.
+    var pages: [PageSnapshot] {
+        get { storedPages }
+        set {
+            storedPages = newValue
+            let ids = newValue.map(\.id)
+            if ids != pageOrder.ids { pageOrder = EditorPageOrder(ids) }
+            pageLayoutRevision &+= 1
+            cachedStudyFiles = nil
+            studyUpdatedIndices = nil
+            studyPagesRevision &+= 1
+        }
+    }
+
+    func storedPage(_ id: UUID) -> PageSnapshot? {
+        guard let index = pageOrder[id] else { return nil }
+        return storedPages[index]
+    }
+
+    func updateStoredPages(_ updates: [PageSnapshot]) {
+        var changed: [Int] = []
+        var rebuild = false, resized = false
+        for current in updates {
+            guard let index = pageOrder[current.id] else { continue }
+            let old = storedPages[index]
+            storedPages[index] = current
+            let sizeChanged = old.width != current.width || old.height != current.height
+            if sizeChanged { resized = true }
+            if old.pdfFile != current.pdfFile || old.pdfIndex != current.pdfIndex {
+                rebuild = true
+            } else if current.pdfFile != nil, sizeChanged || Self.studyMarksChanged(old, current) {
+                changed.append(index)
+            }
+        }
+        if resized { pageLayoutRevision &+= 1 }
+        guard rebuild || !changed.isEmpty else { return }
+        if rebuild { cachedStudyFiles = nil }
+        studyUpdatedIndices = rebuild ? nil : changed
+        studyPagesRevision &+= 1
+    }
+
+    private static func studyMarksChanged(_ old: PageSnapshot, _ current: PageSnapshot) -> Bool {
+        guard old.pdfMarkups == current.pdfMarkups else { return true }
+        guard current.pdfMarkups?.isEmpty == false else { return false }
+        // Layer drawing filenames rotate on every save. Only visibility,
+        // opacity and membership can change the PDF annotation projection.
+        return !(old.layers ?? []).elementsEqual(current.layers ?? []) {
+            $0.id == $1.id && $0.isVisible == $1.isVisible && $0.opacity == $1.opacity &&
+                $0.composition == $1.composition
+        }
+    }
+
     @ObservationIgnored private var cachedStudyFiles: [String]?
     var studyPDFFiles: [String] {
         _ = studyPagesRevision
@@ -545,9 +615,7 @@ final class EditorViewModel {
                             PageWordIndex.shared.didSave(previous, as: advanced)
                         }
                         if let live = self.page { self.page = PageLayers.rebasingDrawingReferences(live, from: saved) }
-                        if let index = self.pages.firstIndex(where: { $0.id == saved.id }), let current = self.page {
-                            self.pages[index] = current
-                        }
+                        if let current = self.page { self.updateStoredPages([current]) }
                     }
                     self.status = self.dirty ? "Modifiche da salvare" : "Salvato sul dispositivo"
                     return true
@@ -588,7 +656,7 @@ final class EditorViewModel {
         // Only the destination needs a fresh header. The workspace verifies
         // manifest membership; unrelated pages/media are not part of this read.
         let current = try await workspace.pageSnapshot(target.id)
-        if let index = pages.firstIndex(where: { $0.id == target.id }) { pages[index] = current }
+        if pageOrder[target.id] != nil { updateStoredPages([current]) }
         else {
             // Add/duplicate/mind-map can publish a new page before the model's
             // list is updated. Trust verified manifest membership, not the old UI.
@@ -643,7 +711,7 @@ final class EditorViewModel {
     /// Cached headers must still match the current document snapshot exactly.
     func activatePreparedPage(_ target: PageSnapshot, drawing: PKDrawing) -> Bool {
         guard hasLease, !loading, !navigating, !interactionBusy, !dirty, !saving,
-              pages.first(where: { $0.id == target.id }) == target else { return false }
+              storedPage(target.id) == target else { return false }
         loading = true; defer { loading = false }
         installPage(target, drawing: drawing, recovered: false)
         return true

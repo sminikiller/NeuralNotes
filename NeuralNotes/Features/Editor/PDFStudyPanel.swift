@@ -275,69 +275,101 @@ final class PDFStudyController: NSObject {
     @ObservationIgnored private var references: [Int: ReferencePage] = [:]
     @ObservationIgnored private var indexedRevision: UInt64?
     @ObservationIgnored private var indexedActiveID: UUID?
+    @ObservationIgnored private var duplicateIDs = Set<UUID>()
     @ObservationIgnored private(set) var referenceIndexBuilds = 0
 
     func referencePageID(at index: Int) -> UUID? { references[index]?.id }
 
-    func syncMarkups(_ pages: [PageSnapshot], revision: UInt64? = nil, activePageID: UUID? = nil) {
+    func syncMarkups(from model: EditorViewModel) {
+        syncMarkups(model.pages, revision: model.studyPagesRevision, activePageID: model.page?.id,
+                    updatedIndices: model.studyUpdatedIndices)
+    }
+
+    func syncMarkups(_ pages: [PageSnapshot], revision: UInt64? = nil, activePageID: UUID? = nil,
+                     updatedIndices: [Int]? = nil) {
         guard let document = view?.document, let file else { return }
-        // SwiftUI updates for the toolbar, search and scrolling do not change
-        // notebook metadata. Never scan the notebook again for those updates.
-        if let revision, revision == indexedRevision, activePageID == indexedActiveID { return }
+        // Switching the writing page only changes the reference when entering
+        // or leaving a duplicate of the same PDF sheet.
+        let copyChanged = activePageID != indexedActiveID &&
+            (activePageID.map(duplicateIDs.contains) == true || indexedActiveID.map(duplicateIDs.contains) == true)
+        indexedActiveID = activePageID
+        if let revision, let previousRevision = indexedRevision, !copyChanged {
+            if revision == previousRevision { return }
+            // Only a consecutive update has a complete list of changed sheets.
+            // SwiftUI can coalesce multiple saves. Rebuild if it skipped one.
+            if revision == (previousRevision &+ 1), let updatedIndices,
+               updatedIndices.allSatisfy(pages.indices.contains) {
+                for position in updatedIndices {
+                    let page = pages[position]
+                    guard page.pdfFile == file, let index = page.pdfIndex,
+                          let old = references[index], old.id == page.id else { continue }
+                    let next = ReferencePage(page)
+                    references[index] = next
+                    applyAnnotations(in: document, at: index, old: old, next: next)
+                }
+                indexedRevision = revision
+                return
+            }
+        }
         referenceIndexBuilds += 1
-        indexedRevision = revision; indexedActiveID = activePageID
+        indexedRevision = revision
+        duplicateIDs.removeAll(keepingCapacity: true)
         let previous = references
         var current: [Int: ReferencePage] = [:]
         for page in pages where page.pdfFile == file {
             guard let index = page.pdfIndex, index >= 0, index < pageCount else { continue }
-            // A duplicated sheet shares the source PDF index. Prefer the
-            // active copy, otherwise the first copy in notebook order.
-            if current[index] == nil || page.id == activePageID { current[index] = ReferencePage(page) }
+            if let existing = current[index] {
+                duplicateIDs.insert(existing.id); duplicateIDs.insert(page.id)
+                guard page.id == activePageID else { continue }
+            }
+            current[index] = ReferencePage(page)
         }
         references = current
-        let indices = Set(current.keys).union(previous.keys)
-        for index in indices {
-            let old = previous[index], next = current[index]
-            guard old?.marks.isEmpty == false || next?.marks.isEmpty == false, old != next else { continue }
-            markupPageVisits += 1
-            guard let source = document.page(at: index) else { continue }
-            var retained = 0
-            let inverse = next.flatMap { target in
-                source.pageRef.flatMap { Self.notebookTransform(for: $0, size: target.size)?.inverted() }
-            }
-            func bounds(_ markup: PDFMarkup, _ transform: CGAffineTransform) -> CGRect {
-                CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height).applying(transform)
-            }
-            if let old, !old.marks.isEmpty {
-                if let next, next.size == old.size, next.marks.starts(with: old.marks) {
-                    retained = old.marks.count
-                } else {
-                    let owned = source.annotations.filter { $0.userName == annotationOwner }
-                    if let next, let inverse, old.marks == next.marks, owned.count == next.marks.count {
-                        // Keep the existing PDFKit objects under a live text selection.
-                        // Removing and recreating them can leave stale hit rectangles.
-                        for (annotation, markup) in zip(owned, next.marks) {
-                            annotation.bounds = bounds(markup, inverse)
-                        }
-                        continue
+        for index in Set(current.keys).union(previous.keys) {
+            applyAnnotations(in: document, at: index, old: previous[index], next: current[index])
+        }
+    }
+
+    private func applyAnnotations(in document: PDFDocument, at index: Int, old: ReferencePage?, next: ReferencePage?) {
+        guard old?.marks.isEmpty == false || next?.marks.isEmpty == false, old != next else { return }
+        markupPageVisits += 1
+        guard let source = document.page(at: index) else { return }
+        var retained = 0
+        let inverse = next.flatMap { target in
+            source.pageRef.flatMap { Self.notebookTransform(for: $0, size: target.size)?.inverted() }
+        }
+        func bounds(_ markup: PDFMarkup, _ transform: CGAffineTransform) -> CGRect {
+            CGRect(x: markup.x, y: markup.y, width: markup.width, height: markup.height).applying(transform)
+        }
+        if let old, !old.marks.isEmpty {
+            if let next, next.size == old.size, next.marks.starts(with: old.marks) {
+                retained = old.marks.count
+            } else {
+                let owned = source.annotations.filter { $0.userName == annotationOwner }
+                if let next, let inverse, old.marks == next.marks, owned.count == next.marks.count {
+                    // Keep the existing PDFKit objects under a live text selection.
+                    // Removing and recreating them can leave stale hit rectangles.
+                    for (annotation, markup) in zip(owned, next.marks) {
+                        annotation.bounds = bounds(markup, inverse)
                     }
-                    for annotation in owned { source.removeAnnotation(annotation) }
+                    return
                 }
+                for annotation in owned { source.removeAnnotation(annotation) }
             }
-            guard let next, let inverse, next.marks.count > retained else { continue }
-            for markup in next.marks.dropFirst(retained) {
-                let box = bounds(markup, inverse)
-                let annotation = PDFAnnotation(bounds: box, forType: markup.kind == .highlight ? .highlight : .underline, withProperties: nil)
-                annotation.userName = annotationOwner
-                if markup.wordHighlight == true {
-                    let color = markup.color ?? .yellow
-                    annotation.color = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: markup.opacity ?? 0.25)
-                } else {
-                    let color: UIColor = markup.kind == .highlight ? .systemYellow : .systemRed
-                    annotation.color = color.withAlphaComponent(markup.opacity ?? 1)
-                }
-                source.addAnnotation(annotation)
+        }
+        guard let next, let inverse, next.marks.count > retained else { return }
+        for markup in next.marks.dropFirst(retained) {
+            let box = bounds(markup, inverse)
+            let annotation = PDFAnnotation(bounds: box, forType: markup.kind == .highlight ? .highlight : .underline, withProperties: nil)
+            annotation.userName = annotationOwner
+            if markup.wordHighlight == true {
+                let color = markup.color ?? .yellow
+                annotation.color = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: markup.opacity ?? 0.25)
+            } else {
+                let color: UIColor = markup.kind == .highlight ? .systemYellow : .systemRed
+                annotation.color = color.withAlphaComponent(markup.opacity ?? 1)
             }
+            source.addAnnotation(annotation)
         }
     }
     func detach() {
@@ -520,7 +552,9 @@ private struct StudyPDFView: UIViewRepresentable {
     let file: String
     let package: URL
     let index: Int
-    let pages: [PageSnapshot]
+    // Keep the model, not an array snapshot that would force a full copy on
+    // the next in-place save. Revision and active ID invalidate this view.
+    let model: EditorViewModel
     let revision: UInt64
     let activePageID: UUID?
     var external: URL?
@@ -551,8 +585,8 @@ private struct StudyPDFView: UIViewRepresentable {
         view.snippetURL = external ?? package.appendingPathComponent(file)
         controller.attach(view)
         controller.load(file: file, package: package, index: index, external: external)
-        if external == nil {
-            controller.syncMarkups(pages, revision: revision, activePageID: activePageID)
+        if external == nil, model.studyPagesRevision == revision, model.page?.id == activePageID {
+            controller.syncMarkups(from: model)
         }
     }
 }
@@ -951,7 +985,7 @@ struct PDFStudyPanel: View {
             }
         } else if !selectedFile.isEmpty {
             StudyPDFView(controller: controller, file: selectedFile, package: model.workspace.package,
-                index: initialIndex, pages: isExternal ? [] : model.pages,
+                index: initialIndex, model: model,
                 revision: isExternal ? 0 : model.studyPagesRevision, activePageID: isExternal ? nil : model.page?.id,
                 external: slidePDF ?? (isExternal ? externalURL : nil), presentation: showingSlides,
                 conceptMode: conceptMode, clipping: clipping, onSnippet: insertSnippet,
@@ -1134,16 +1168,9 @@ extension EditorViewModel {
     /// spans multiple pages in the reader. Only changed headers return from disk.
     func commitStudyMarkups(_ groups: [UUID: [PDFMarkup]], removing: Bool) async throws {
         var revisions: [UUID: Int] = [:]
-        var positions: [UUID: Int] = [:]
-        for (index, item) in pages.enumerated() where groups[item.id] != nil {
-            revisions[item.id] = item.revision; positions[item.id] = index
-        }
+        for id in groups.keys { revisions[id] = storedPage(id)?.revision }
         let changed = try await workspace.applyStudyMarkups(groups, removing: removing, expectedRevisions: revisions)
-        var updated = pages
         for saved in changed {
-            if let index = positions[saved.id], updated.indices.contains(index), updated[index].id == saved.id {
-                updated[index] = saved
-            } else if let index = updated.firstIndex(where: { $0.id == saved.id }) { updated[index] = saved }
             if let live = page, live.id == saved.id {
                 var current = live
                 current.pdfMarkups = saved.pdfMarkups
@@ -1151,7 +1178,7 @@ extension EditorViewModel {
                 page = current
             }
         }
-        pages = updated
+        updateStoredPages(changed)
         scheduleMaintenance()
     }
 }

@@ -109,6 +109,28 @@ final class WordHighlightsTests: XCTestCase {
         XCTAssertEqual(recolored.count, 3); XCTAssertEqual(recolored.last?.color, .orange)
         XCTAssertEqual(Set(recolored.map(\.id)).count, 3)
     }
+    func testSameWordCanBelongToDifferentLayersButBaseHasOneCanonicalOwner() throws {
+        let pageID = UUID(), second = UUID()
+        func pass(_ marks: [PDFMarkup], _ layerID: UUID?) throws -> [PDFMarkup] {
+            try WordHighlights.appending(words: words, indices: [0], to: marks, color: .yellow,
+                width: 600, height: 800, pageID: pageID, layerID: layerID)
+        }
+        let base = try pass([], pageID)
+        XCTAssertEqual(base.count, 1)
+        XCTAssertNil(base.first?.layerID)
+        XCTAssertEqual(try pass(base, nil), base)
+        var explicit = try XCTUnwrap(base.first)
+        explicit.layerID = pageID
+        XCTAssertEqual(try pass([explicit], nil), [explicit])
+        let both = try pass([explicit], second)
+        let added = try XCTUnwrap(both.last)
+        XCTAssertEqual(both.count, 2)
+        XCTAssertEqual(both.first, explicit)
+        XCTAssertEqual(added.layerID, second)
+        XCTAssertNotEqual(added.id, explicit.id)
+        XCTAssertEqual(try pass(both, second), both)
+        XCTAssertEqual(try pass(both, nil), both)
+    }
     func testClipsToPageSkipsInvalidWordsAndEnforcesMetadataLimit() throws {
         let source = [PageWord(text: "Bordo", rect: CGRect(x: -2, y: -1, width: 20, height: 12)),
                       PageWord(text: "Fuori", rect: CGRect(x: 700, y: 0, width: 20, height: 12)),

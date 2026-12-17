@@ -73,11 +73,12 @@ extension EditorViewModel {
         if page.pdfFile != nil || !page.images.isEmpty || !canvas.drawing.strokes.isEmpty { PageWordIndex.shared.prepare(page, model: self) }
     }
     func highlightWords(_ selection: (words: [PageWord], indices: [Int])) {
-        guard hasLease, !loading, !navigating, !hasActiveStroke, var value = page else { return }
+        guard hasLease, !loading, !navigating, !hasActiveStroke, canEditActiveLayer, var value = page else { return }
         do {
             let previous = value.pdfMarkups ?? []
             let marks = try WordHighlights.appending(words: selection.words, indices: selection.indices, to: previous,
-                color: InkColor(ink), width: value.width, height: value.height, opacity: writingOptions.effectiveMarkerOpacity)
+                color: InkColor(ink), width: value.width, height: value.height, opacity: writingOptions.effectiveMarkerOpacity,
+                pageID: value.id, layerID: activeLayerID)
             guard marks != previous else { status = "Parole già evidenziate"; return }
             let before = captureEdit()
             value.pdfMarkups = marks; try PageValidation.validate(value); page = value

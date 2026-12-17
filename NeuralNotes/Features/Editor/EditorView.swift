@@ -546,7 +546,7 @@ struct EditorView: View {
         LensBarActions(photo: { lensPhoto(.camera) }, library: { lensPhoto(.photos) }, notes: { model.showLensPanel(.notes) }, chat: { openLensChat() })
     }
 
-    private var pageIndex: Int { model.pages.firstIndex(where: { $0.id == model.page?.id }) ?? 0 }
+    private var pageIndex: Int { model.page.flatMap { model.pageOrder[$0.id] } ?? 0 }
     private var pageNavigationBusy: Bool {
         working || model.loading || model.saving || model.navigating || !model.hasLease || model.hasActiveStroke
     }
@@ -579,7 +579,8 @@ struct EditorView: View {
             .popover(isPresented: $jumpingToPage) {
                 PageJumpPopover(count: model.pages.count, currentIndex: pageIndex, select: selectPage)
             }
-            EditorPageScrubber(pageIDs: model.pages.map(\.id), currentIndex: pageIndex, select: selectPage, model: model)
+            EditorPageScrubber(pageCount: model.pageOrder.ids.count, orderID: model.pageOrder.identity,
+                               currentIndex: pageIndex, select: selectPage, model: model)
                 .padding(.horizontal, 4)
             if showSteps { pageStep(1) }
             Button { Task { await model.addPage() } } label: {

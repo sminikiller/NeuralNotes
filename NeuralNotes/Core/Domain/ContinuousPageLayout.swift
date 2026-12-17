@@ -8,6 +8,7 @@ public struct ContinuousPageLayout: Equatable, Sendable {
         public var maxY: Double { y + height }
     }
     public let frames: [Frame]
+    private let positions: [UUID: Int]
     public let width: Double, height: Double, maximumPageHeight: Double
     public let gap: Double
     public init(pages: [PageSnapshot], gap: Double = 12) {
@@ -19,6 +20,8 @@ public struct ContinuousPageLayout: Equatable, Sendable {
             frames.append(Frame(id: page.id, x: (width - page.width) / 2, y: y, width: page.width, height: page.height))
             y += page.height + spacing
         }
+        positions = Dictionary(frames.enumerated().map { ($0.element.id, $0.offset) },
+                               uniquingKeysWith: { first, _ in first })
         self.frames = frames; self.width = width; self.height = max(0, y - (valid.isEmpty ? 0 : spacing))
         self.maximumPageHeight = valid.map(\.height).max() ?? 1; self.gap = spacing
     }
@@ -32,13 +35,14 @@ public struct ContinuousPageLayout: Equatable, Sendable {
         return frames[low...].prefix { $0.y <= upper }
     }
 
-    public func frame(_ id: UUID) -> Frame? { frames.first { $0.id == id } }
+    public func frame(_ id: UUID) -> Frame? { positions[id].map { frames[$0] } }
     public func page(atX x: Double, y: Double) -> UUID? {
-        frames.first { x >= $0.x && x <= $0.x + $0.width && y >= $0.y && y <= $0.maxY }?.id
+        guard x.isFinite, y.isFinite else { return nil }
+        return frames(intersecting: y, through: y).first { x >= $0.x && x <= $0.x + $0.width }?.id
     }
     public func mostVisible(top: Double, height: Double) -> UUID? {
         guard top.isFinite, height.isFinite, height > 0 else { return nil }
-        return frames.max { a, b in
+        return frames(intersecting: top, through: top + height).max { a, b in
             max(0, min(a.maxY, top + height) - max(a.y, top)) < max(0, min(b.maxY, top + height) - max(b.y, top))
         }.flatMap { min($0.maxY, top + height) > max($0.y, top) ? $0.id : nil }
     }

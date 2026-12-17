@@ -22,7 +22,13 @@ final class ContinuousCanvasFlow {
     private var cache: [UUID: Cached] = [:]
     private var previews: [UUID: UIImageView] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    private var pageIndices: [UUID: Int] = [:]
+    private struct LiveSize: Equatable {
+        let id: UUID
+        let width, height: Double
+    }
+    private var layoutRevision: UInt64?
+    private var liveSize: LiveSize?
+    private(set) var layoutBuilds = 0
     private var previewTail: Task<Void, Never>?
     private var tokens: [UUID: UUID] = [:]
     private var failures: [UUID: PageSnapshot] = [:]
@@ -39,16 +45,22 @@ final class ContinuousCanvasFlow {
         guard let model else { return false }
         let changedMode = enabled != previouslyEnabled; previouslyEnabled = enabled
         if enabled {
-            let pages = model.pages, active = model.page
-            if layout.frames.count != pages.count || !zip(layout.frames, pages).allSatisfy({ frame, stored in
-                let page = active.flatMap { $0.id == stored.id ? $0 : nil } ?? stored
-                return frame.id == page.id && frame.width == page.width && frame.height == page.height
-            }) {
-                var source = pages
-                if let active, let index = source.firstIndex(where: { $0.id == active.id }) { source[index] = active }
+            // The live template may differ from the last saved header. A pen
+            // update, by contrast, must not scan every page to decide this.
+            var overrideSize: LiveSize?
+            if let active = model.page, let stored = model.storedPage(active.id),
+               active.width != stored.width || active.height != stored.height {
+                overrideSize = LiveSize(id: active.id, width: active.width, height: active.height)
+            }
+            if layoutRevision != model.pageLayoutRevision || liveSize != overrideSize {
+                var source = model.pages
+                if let size = overrideSize, let index = model.pageOrder[size.id] {
+                    source[index].width = size.width; source[index].height = size.height
+                }
                 layout = ContinuousPageLayout(pages: source)
-                pageIndices.removeAll(keepingCapacity: true)
-                for (i, page) in source.enumerated() { pageIndices[page.id] = i }
+                layoutRevision = model.pageLayoutRevision
+                liveSize = overrideSize
+                layoutBuilds += 1
             }
         }
         if !enabled {
@@ -144,7 +156,7 @@ final class ContinuousCanvasFlow {
         // A cold, small native drawing can be installed synchronously before
         // UIKit dispatches the very first Pencil touch. No preview rasterization
         // belongs on this input path; larger files keep the safe async route.
-        if cache[id] == nil, !model.dirty, !model.saving, let target = model.pages.first(where: { $0.id == id }) {
+        if cache[id] == nil, !model.dirty, !model.saving, let target = model.storedPage(id) {
             do {
                 let drawing: PKDrawing
                 if let file = target.drawingFile {
@@ -170,7 +182,7 @@ final class ContinuousCanvasFlow {
 
     private func activate(_ id: UUID) {
         guard pending == nil, let host, let model, !model.interactionBusy, !model.navigating,
-              let target = model.pages.first(where: { $0.id == id }) else { return }
+              let target = model.storedPage(id) else { return }
         captureViewport(target: id)
         // installPage rebases the existing viewport. Use the prefetched native ink
         // before switching through the asynchronous navigation/loading states.
@@ -227,8 +239,7 @@ final class ContinuousCanvasFlow {
             view.frame = CGRect(x: CGFloat(frame.x - active.x) * z - host.canvas.contentOffset.x,
                 y: CGFloat(frame.y - active.y) * z - host.canvas.contentOffset.y,
                 width: CGFloat(frame.width) * z, height: CGFloat(frame.height) * z)
-            guard let index = pageIndices[frame.id], model.pages.indices.contains(index), model.pages[index].id == frame.id else { continue }
-            let page = model.pages[index]
+            guard let page = model.storedPage(frame.id) else { continue }
             if let ready = cache[page.id], ready.page == page {
                 if view.image !== ready.image { view.image = ready.image }
                 view.viewWithTag(81)?.isHidden = true
@@ -266,8 +277,7 @@ final class ContinuousCanvasFlow {
                 let image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: CGFloat(PreviewBudget.previewDimension), pdfMode: .preview)
                 try Task.checkCancellation()
                 guard self.tokens[page.id] == token,
-                      let index = self.pageIndices[page.id], let model = self.model,
-                      model.pages.indices.contains(index), model.pages[index] == page else { return }
+                      self.model?.storedPage(page.id) == page else { return }
                 let imageCost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
                 let points = drawing.strokes.reduce(0) { $0 + $1.path.count }
                 let keep = PreviewBudget.canRetainDrawing(encodedBytes: bytes?.count ?? 0, controlPoints: points, imageBytes: imageCost)

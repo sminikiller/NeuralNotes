@@ -404,6 +404,74 @@ final class StudyWorkspaceIntegrationTests: XCTestCase {
         XCTAssertEqual(stored.showAnimatedObjects, true)
     }
 
+    @MainActor func testReaderReconcilesSkippedSavesAndReorderedCopiesWithoutStaleAnnotations() async throws {
+        try await fixture { model in
+            let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+            defer { try? FileManager.default.removeItem(at: input) }
+            try pdf().write(to: input)
+            let imported = try await DocumentServices.importPDF(from: input, into: model.workspace)
+            var sheet = try XCTUnwrap(imported.first)
+            let file = try XCTUnwrap(sheet.pdfFile)
+            let blank = try XCTUnwrap(model.page)
+            model.pages = [blank, sheet]
+            let reader = PDFStudyController(), view = PDFView()
+            reader.attach(view); defer { reader.detach() }
+            reader.load(file: file, package: model.workspace.package, index: 0)
+            reader.syncMarkups(from: model)
+            let source = try XCTUnwrap(view.document?.page(at: 0))
+            var mark = PDFMarkup(kind: .highlight, x: 55, y: 98, width: 90, height: 24, text: "Hello")
+            var layer = PageLayer(name: "Ripasso")
+            mark.layerID = layer.id
+            sheet.pdfMarkups = [mark]
+            sheet.layers = [PageLayer(id: sheet.id, name: "Base"), layer]
+            model.updateStoredPages([sheet])
+            reader.syncMarkups(from: model)
+            XCTAssertEqual(source.annotations.count, 1)
+            let revision = model.studyPagesRevision
+            sheet.layers?[1].drawingFile = "drawings/test.drawing"
+            model.updateStoredPages([sheet])
+            XCTAssertEqual(model.studyPagesRevision, revision)
+            layer.opacity = 0
+            sheet.layers?[1] = layer
+            model.updateStoredPages([sheet])
+            reader.syncMarkups(from: model)
+            XCTAssertTrue(source.annotations.isEmpty)
+            XCTAssertEqual(reader.referenceIndexBuilds, 1)
+
+            // SwiftUI can miss the first change if two saves finish in one frame.
+            sheet.layers?[1].opacity = 1
+            model.updateStoredPages([sheet])
+            var other = sheet
+            other.id = UUID(); other.pdfFile = "other.pdf"; other.layers = nil; other.pdfMarkups = nil
+            model.pages = [blank, sheet, other]
+            other.pdfMarkups = [PDFMarkup(kind: .underline, x: 1, y: 2, width: 30, height: 12, text: "Other")]
+            model.updateStoredPages([other])
+            reader.syncMarkups(from: model)
+            XCTAssertEqual(source.annotations.count, 1)
+            XCTAssertEqual(reader.referenceIndexBuilds, 2)
+            XCTAssertEqual(Set(model.studyPDFFiles), Set([file, "other.pdf"]))
+
+            other.pdfFile = file; other.pdfMarkups = nil
+            model.updateStoredPages([other])
+            reader.syncMarkups(from: model)
+            XCTAssertEqual(model.studyPDFFiles, [file])
+            XCTAssertEqual(reader.referencePageID(at: 0), sheet.id)
+            let order = model.pageOrder.identity
+            model.pages = [blank, other, sheet]
+            reader.syncMarkups(from: model)
+            XCTAssertNotEqual(model.pageOrder.identity, order)
+            XCTAssertEqual(reader.referencePageID(at: 0), other.id)
+            XCTAssertTrue(source.annotations.isEmpty)
+            model.page = sheet
+            reader.syncMarkups(from: model)
+            XCTAssertEqual(reader.referencePageID(at: 0), sheet.id)
+            XCTAssertEqual(source.annotations.count, 1)
+            model.page = blank
+            reader.syncMarkups(from: model)
+            XCTAssertTrue(source.annotations.isEmpty)
+        }
+    }
+
     @MainActor func testSideReaderMultiPageMarkupIsOneUndoAndKeepsLayerDrawingAndPage() async throws {
         try await fixture { model in
             let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).pdfData { context in
@@ -429,13 +497,23 @@ final class StudyWorkspaceIntegrationTests: XCTestCase {
             model.history = .init()
             let ink = try XCTUnwrap(model.page?.layers?.last?.drawingFile)
             let generation = model.inkDisplayGeneration
+            let reader = PDFStudyController(), view = PDFView()
+            reader.attach(view); defer { reader.detach() }
+            reader.load(file: try XCTUnwrap(a.pdfFile), package: model.workspace.package, index: 0)
+            reader.syncMarkups(from: model)
+            let one = try XCTUnwrap(view.document?.page(at: 0))
+            let two = try XCTUnwrap(view.document?.page(at: 1))
             let first = PDFMarkup(kind: .underline, x: 60, y: 100, width: 66, height: 24, text: "Prima")
             let second = PDFMarkup(kind: .underline, x: 60, y: 100, width: 97, height: 24, text: "Seconda")
             await model.addPDFMarkups([(a.id, first), (b.id, second)])
             XCTAssertNil(model.error)
             XCTAssertEqual(model.page?.pdfMarkups?.first?.layerID, layer.id)
             XCTAssertEqual(model.pages.first { $0.id == b.id }?.pdfMarkups, [second])
+            reader.syncMarkups(from: model)
+            XCTAssertEqual([one.annotations.count, two.annotations.count], [1, 1])
             await model.performUndo()
+            reader.syncMarkups(from: model)
+            XCTAssertEqual([one.annotations.count, two.annotations.count], [0, 0])
             XCTAssertFalse(model.canUndo)
             XCTAssertNil(model.page?.pdfMarkups)
             XCTAssertNil(model.pages.first { $0.id == b.id }?.pdfMarkups)
@@ -444,6 +522,10 @@ final class StudyWorkspaceIntegrationTests: XCTestCase {
             XCTAssertEqual(model.activeLayerID, layer.id)
             XCTAssertEqual(model.inkDisplayGeneration, generation)
             XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+            reader.syncMarkups(from: model)
+            XCTAssertEqual([one.annotations.count, two.annotations.count], [1, 1])
+            XCTAssertEqual(reader.referenceIndexBuilds, 1)
+            XCTAssertEqual(reader.markupPageVisits, 6)
             let stored = try await model.workspace.pageSnapshot(a.id)
             let next = try await model.workspace.pageSnapshot(b.id)
             XCTAssertEqual(stored.layers?.last?.drawingFile, ink)

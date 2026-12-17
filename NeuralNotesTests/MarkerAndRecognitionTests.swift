@@ -115,6 +115,92 @@ final class MarkerAndRecognitionTests: XCTestCase {
             XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
         }
     }
+    @MainActor func testHiddenLayerDoesNotSuppressLiveOrSavedPDFWordHighlightOnAnotherLayer() async throws {
+        try await fixture { model in
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("layers-\(UUID()).pdf")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 600, height: 800)).writePDF(to: file) { output in
+                output.beginPage()
+                ("Energia" as NSString).draw(at: CGPoint(x: 60, y: 100), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+            }
+            await model.importPages(from: file)
+            XCTAssertNil(model.error)
+            model.chooseTool(.marker)
+            model.editWriting { $0.markerMode = .words }
+            let page = try XCTUnwrap(model.page), index = PageWordIndex.shared
+            let deadline = Date().addingTimeInterval(10)
+            while !index.isReady(page), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            let word = try XCTUnwrap(index.pdfWords(page).first { $0.text == "Energia" })
+            model.highlightWords(([word], [0]))
+            let base = try XCTUnwrap(model.page?.pdfMarkups?.first)
+            XCTAssertNil(base.layerID)
+            let added = await model.performLayerOperation(.add("Ripasso"))
+            XCTAssertTrue(added)
+            let owner = try XCTUnwrap(model.activeLayerID)
+            let hidden = await model.performLayerOperation(.visibility(page.id, false))
+            XCTAssertTrue(hidden)
+            XCTAssertEqual(model.drawingLayerID, owner)
+            model.history.clear()
+            let host = CanvasHost(canvas: model.canvas)
+            host.model = model; host.surface.package = model.workspace.package
+            host.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
+            host.synchronizePage(); host.layoutIfNeeded()
+            defer { host.layeredScene.reset() }
+            let ready = await host.layeredScene.prepareForInput(host)
+            XCTAssertTrue(ready)
+            let point = CGPoint(x: word.rect.midX, y: word.rect.midY)
+            let session = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            session.move([point])
+            let preview = try XCTUnwrap(host.subviews.compactMap { $0 as? LiveMarkerPreview }.first)
+            preview.layer.displayIfNeeded()
+            XCTAssertFalse(preview.isHidden)
+            XCTAssertNotNil(preview.layer.contents, "The hidden mark must not suppress the preview before lift")
+            XCTAssertEqual(model.page?.pdfMarkups, [base])
+            session.finish(cancelled: false)
+            let marked = try XCTUnwrap(model.page)
+            let second = try XCTUnwrap(marked.pdfMarkups?.last)
+            XCTAssertEqual(marked.pdfMarkups, [base, second])
+            XCTAssertEqual(second.layerID, owner)
+            XCTAssertEqual(second.color, base.color)
+            XCTAssertEqual(second.opacity, base.opacity)
+            XCTAssertNotEqual(second.id, base.id)
+            XCTAssertEqual(try LayerRenderPlan.make(page: marked).flatMap(\.wordMarkupIDs), [second.id])
+            let repeated = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            repeated.move([point]); repeated.finish(cancelled: false)
+            XCTAssertEqual(model.page?.pdfMarkups, marked.pdfMarkups)
+            await model.performUndo()
+            XCTAssertFalse(model.canUndo)
+            XCTAssertEqual(model.page?.pdfMarkups, [base])
+            await model.performRedo()
+            XCTAssertEqual(model.page?.pdfMarkups, marked.pdfMarkups)
+            XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
+            let saved = await model.flush()
+            XCTAssertTrue(saved)
+            let stored = try await model.workspace.pageSnapshot(page.id)
+            XCTAssertEqual(stored.pdfMarkups, marked.pdfMarkups)
+        }
+    }
+
+    @MainActor func testDelayedWordGestureCannotCommitOnAReplacementLayer() async throws {
+        try await fixture { model in
+            var page = try XCTUnwrap(model.page)
+            let layer = PageLayer(name: "Ripasso")
+            page.layers = [PageLayer(id: page.id, name: "Base"), layer]
+            page.texts = [TextElement(text: "Energia")]
+            model.page = page
+            model.chooseTool(.marker); model.editWriting { $0.markerMode = .words }
+            let host = CanvasHost(canvas: model.canvas); host.model = model
+            let word = try XCTUnwrap(PageWordIndex.shared.groups(for: page).first?.first)
+            let session = try XCTUnwrap(MarkerWordSession(host: host, model: model))
+            session.move([CGPoint(x: word.rect.midX, y: word.rect.midY)])
+            model.installLayerInk(PKDrawing(), owner: layer.id)
+            session.finish(cancelled: false)
+            XCTAssertFalse(model.hasActiveStroke)
+            XCTAssertNil(model.page?.pdfMarkups)
+            XCTAssertNil(model.markerRecovery)
+        }
+    }
+
     @MainActor func testFreehandMarkerBelowNativeMinimumStoresOnePointWideVectorInkAndUndoesOnce() async throws {
         try await fixture { model in
             model.editWriting { $0.markerSnapWords = false }

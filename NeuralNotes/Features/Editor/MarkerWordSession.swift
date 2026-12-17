@@ -20,11 +20,8 @@ final class MarkerWordSession {
     private let color: UIColor
     private let width: Double, opacity: Double
     private let page: PageSnapshot
-    private struct WordRect: Hashable {
-        let x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat
-        init(_ rect: CGRect) { x = rect.minX; y = rect.minY; width = rect.width; height = rect.height }
-    }
-    private let existingHighlights: Set<WordRect>
+    private let ownerID: UUID
+    private let existingHighlights: WordHighlights.Coverage
     var selectsWords: Bool { wordMode }
     init?(host: CanvasHost, model: EditorViewModel) {
         guard model.hasLease, !model.loading, !model.navigating, model.canEditActiveLayer, let page = model.page, model.markerCustomInput else { return nil }
@@ -34,9 +31,9 @@ final class MarkerWordSession {
         self.page = page; color = PaperInk.color(model.ink); width = model.markerWidth
         let selectedColor = InkColor(model.ink), strength = model.writingOptions.effectiveMarkerOpacity
         opacity = strength
-        existingHighlights = wordMode ? Set((page.pdfMarkups ?? []).filter {
-            $0.wordHighlight == true && ($0.color ?? .yellow) == selectedColor && ($0.opacity ?? 0.25) == strength
-        }.map { WordRect(CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)) }) : []
+        ownerID = model.activeLayerID ?? page.id
+        existingHighlights = WordHighlights.Coverage(wordMode ? (page.pdfMarkups ?? []) : [],
+            pageID: page.id, layerID: ownerID, color: selectedColor, opacity: strength)
         preview = LiveMarkerPreview(host: host, page: page, baseline: before, color: color, opacity: strength)
         if wordMode { model.beginMarkupGesture() }
         else { model.strokeBegan(); model.drawingShape = true }
@@ -67,7 +64,7 @@ final class MarkerWordSession {
             // Use the exact committed word rectangles and skip already-colored words.
             let pageBox = CGRect(x: 0, y: 0, width: page.width, height: page.height)
             let rects = selected.indices.map { selected.words[$0].rect.insetBy(dx: -1.5, dy: -1.5).intersection(pageBox) }
-                .filter { !$0.isNull && !$0.isEmpty && !existingHighlights.contains(WordRect($0)) }
+                .filter { !$0.isNull && !$0.isEmpty && !existingHighlights.contains($0) }
             preview.update(rectangles: rects)
         } else { preview.update(rectangles: []) }
     }
@@ -81,7 +78,7 @@ final class MarkerWordSession {
         guard let model, model.page?.id == pageID else { return }
         if wordMode {
             model.drawingShape = false
-            guard !cancelled else { return }
+            guard !cancelled, model.drawingLayerID == ownerID, model.canEditActiveLayer else { return }
             refreshWords()
             if let selected = picker?.selection(trace: trace, bounds: traceBounds) { model.highlightWords(selected) }
             else {

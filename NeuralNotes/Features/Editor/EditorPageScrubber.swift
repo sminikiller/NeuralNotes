@@ -4,7 +4,8 @@ import NeuralNotesCore
 /// Only the final release opens a page, even in a 1,500-page notebook.
 @MainActor
 struct EditorPageScrubber: View {
-    let pageIDs: [UUID]
+    let pageCount: Int
+    let orderID: UUID
     let currentIndex: Int
     let select: (Int) -> Void
     var model: EditorViewModel? = nil
@@ -17,7 +18,7 @@ struct EditorPageScrubber: View {
     var body: some View {
         GeometryReader { geometry in
             let travel = max(1, geometry.size.width - thumb)
-            let unit = PageScrubberPosition.fraction(index: displayedIndex, count: pageIDs.count)
+            let unit = PageScrubberPosition.fraction(index: displayedIndex, count: pageCount)
             let x = thumb / 2 + CGFloat(direction == .rightToLeft ? 1 - unit : unit) * travel
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(0.12)).frame(height: preview == nil ? 3 : 6)
@@ -35,7 +36,7 @@ struct EditorPageScrubber: View {
                             PageScrubberPreview(page: model.pages[displayedIndex], model: model)
                                 .frame(width: 112, height: 136)
                         }
-                        Text("\(displayedIndex + 1) / \(pageIDs.count)")
+                        Text("\(displayedIndex + 1) / \(pageCount)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                     }
                         .padding(8)
@@ -60,22 +61,22 @@ struct EditorPageScrubber: View {
         .frame(minWidth: 60, minHeight: 44, maxHeight: 44)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Scorri le pagine")
-        .accessibilityValue("Pagina \(currentIndex + 1) di \(pageIDs.count)")
+        .accessibilityValue("Pagina \(currentIndex + 1) di \(pageCount)")
         .accessibilityHint("Trascina e rilascia per aprire una pagina. Regolabile con VoiceOver.")
         .accessibilityAdjustableAction { adjustment in
             let offset: Int
             switch adjustment { case .increment: offset = 1; case .decrement: offset = -1; @unknown default: return }
-            let next = min(pageIDs.count - 1, max(0, currentIndex + offset))
+            let next = min(pageCount - 1, max(0, currentIndex + offset))
             if next != currentIndex { select(next) }
         }
         .accessibilityIdentifier("editorPageScrubber")
         // Cancels an unfinished drag if the document's page order changes.
-        .id(pageIDs)
+        .id(orderID)
     }
 
     private func target(_ x: CGFloat, travel: CGFloat) -> Int? {
         let unit = Double((x - thumb / 2) / travel)
-        return PageScrubberPosition.index(fraction: direction == .rightToLeft ? 1 - unit : unit, count: pageIDs.count)
+        return PageScrubberPosition.index(fraction: direction == .rightToLeft ? 1 - unit : unit, count: pageCount)
     }
 }
 
