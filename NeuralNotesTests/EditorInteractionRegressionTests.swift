@@ -84,9 +84,14 @@ final class EditorInteractionRegressionTests: XCTestCase {
                     context.translateBy(x: 16 - center.x, y: 12 - center.y)
                     overlay.layer.render(in: context)
                 }
-                return stride(from: 0, to: rgba.count, by: 4).filter {
-                    Int(rgba[$0 + 2]) > Int(rgba[$0]) + 60 && rgba[$0 + 3] > 160
-                }.count
+                var count = 0
+                for offset in stride(from: 0, to: rgba.count, by: 4) {
+                    let red = Int(rgba[offset])
+                    let blue = Int(rgba[offset + 2])
+                    let alpha = rgba[offset + 3]
+                    if blue > red + 60 && alpha > 160 { count += 1 }
+                }
+                return count
             }
             let delegate = PencilCanvas.Coordinator(model: model)
             delegate.canvasViewDidBeginUsingTool(model.canvas)
