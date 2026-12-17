@@ -478,6 +478,50 @@ final class EditorIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testContinuousPhotoPreviewWaitsForPenLiftAndRetriesOnlyForCurrentViewport() async throws {
+        try await withEditor { model in
+            defer { UserDefaults.standard.removeObject(forKey: "editor.navigation.\(model.workspace.documentID)") }
+            let first = try XCTUnwrap(model.page)
+            await model.addPage()
+            let data = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).pngData { output in
+                UIColor.blue.setFill(); output.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+            }
+            let file = try await model.workspace.storeImage(data)
+            model.mutatePage("Foto") { $0.images = [ImageElement(file: file, width: 300, height: 200)] }
+            let neighbour = try XCTUnwrap(model.page)
+            await model.select(first)
+            model.pageNavigation = .vertical
+            let host = CanvasHost(canvas: model.canvas); host.model = model
+            host.surface.package = model.workspace.package; host.surface.page = try XCTUnwrap(model.page)
+            let flow = ContinuousCanvasFlow(host: host, model: model); host.flow = flow
+            host.frame = CGRect(x: 0, y: 0, width: 1200, height: 900); host.setNeedsLayout(); host.layoutIfNeeded()
+            let identifier = "continuousPagePreview-\(neighbour.id)"
+            let original = try XCTUnwrap(host.subviews.first { $0.accessibilityIdentifier == identifier } as? UIImageView)
+            // A job is already queued. Drain it with the Pencil still down:
+            // a time-limited delay would eventually publish this image mid-stroke.
+            model.strokeBegan()
+            await flow.prepareVisiblePages()
+            XCTAssertTrue(model.hasActiveStroke)
+            XCTAssertNil(original.image)
+            model.pageNavigation = .single; _ = flow.updateSource()
+            XCTAssertNil(original.superview)
+            model.pageNavigation = .vertical; _ = flow.updateSource()
+            await flow.prepareVisiblePages()
+            let current = try XCTUnwrap(host.subviews.first { $0.accessibilityIdentifier == identifier } as? UIImageView)
+            XCTAssertNil(current.image)
+            model.canvas.drawing = PKDrawing(strokes: [inkStroke([CGPoint(x: 20, y: 80), CGPoint(x: 200, y: 80)])])
+            model.strokeEnded(); model.finishInkGesture()
+            // No re-layout or scrolling to trigger a second request.
+            let deadline = Date().addingTimeInterval(5)
+            while current.image == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNotNil(current.image)
+            XCTAssertNil(original.image)
+            XCTAssertEqual(model.page?.id, first.id)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+        }
+    }
+
+    @MainActor
     func testContinuousScrollRebasePreservesScreenPositionAndPageLocalInk() async throws {
         try await withEditor { model in
             let key = "editor.navigation.\(model.workspace.documentID)"

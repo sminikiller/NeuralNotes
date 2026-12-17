@@ -51,6 +51,78 @@ final class ZoomWritingAndRectangleTests: XCTestCase {
             controller.finishAndClose(); XCTAssertFalse(model.zoomWritingOpen)
         }
     }
+    @MainActor func testZoomPenReusesMarkerCompositionDuringWritingAndAtCommit() async throws {
+        try await fixture { model in
+            let marker = PKStroke(ink: PKInk(.marker, color: .yellow), path: self.stroke(x: 80, y: 20).path)
+            model.installNativeInk(PKDrawing(strokes: [marker]))
+            model.zoomWritingOpen = true
+            let controller = ZoomWritingController(model: model)
+            defer { controller.finishAndClose() }
+            controller.host.frame = CGRect(x: 0, y: 0, width: 700, height: 360)
+            controller.resize(controller.host.bounds.size); controller.automatic = false
+            let child = controller.host.canvas, overlay = controller.host.markerReadability
+            overlay.layer.displayIfNeeded()
+            let builds = overlay.compositionBuilds, initialPaints = overlay.paintCount
+            XCTAssertGreaterThan(builds, 0)
+
+            for y in [CGFloat(100), CGFloat(20)] {
+                controller.canvasViewDidBeginUsingTool(child)
+                child.drawing = PKDrawing(strokes: child.drawing.strokes + [self.stroke(x: 85, y: y)])
+                controller.canvasViewDrawingDidChange(child)
+                overlay.layer.displayIfNeeded()
+                let livePaints = overlay.paintCount
+                if y == 100 { XCTAssertEqual(livePaints, initialPaints) }
+                else { XCTAssertGreaterThan(livePaints, initialPaints) }
+                controller.canvasViewDidEndUsingTool(child); controller.completeNativeStroke()
+                controller.refresh(); overlay.layer.displayIfNeeded()
+                XCTAssertEqual(overlay.paintCount, livePaints)
+                XCTAssertEqual(overlay.compositionBuilds, builds)
+                XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, child.drawing))
+            }
+
+            // A final value without a live callback still needs its first paint.
+            let paints = overlay.paintCount
+            controller.canvasViewDidBeginUsingTool(child)
+            child.delegate = nil
+            child.drawing = PKDrawing(strokes: child.drawing.strokes + [self.stroke(x: 76, y: 20)])
+            child.delegate = controller
+            controller.completeNativeStroke(); overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, paints)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 4)
+            await model.performUndo()
+            XCTAssertEqual(child.drawing.strokes.count, 3)
+            XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, child.drawing))
+        }
+    }
+
+    @MainActor func testFastZoomTouchAfterInkCorrectionReplacesStalePrefixEvenAtSameCount() async throws {
+        try await fixture { model in
+            model.editShapePreferences { $0.mode = .hold; $0.output = .ink }
+            model.zoomWritingOpen = true
+            let controller = ZoomWritingController(model: model)
+            defer { controller.finishAndClose() }
+            controller.host.frame = CGRect(x: 0, y: 0, width: 700, height: 240)
+            controller.resize(controller.host.bounds.size); controller.automatic = false
+            let child = controller.host.canvas
+            let raw = self.stroke(x: 80, y: 30)
+            controller.canvasViewDidBeginUsingTool(child)
+            child.drawing = PKDrawing(strokes: [raw])
+            model.pendingHeldShape = (try XCTUnwrap(model.page?.id), .line,
+                                      [.init(x: 80, y: 30), .init(x: 190, y: 30)])
+            controller.canvasViewDidEndUsingTool(child)
+            controller.canvasViewDidBeginUsingTool(child)
+            let corrected = model.canvas.drawing
+            XCTAssertEqual(corrected.strokes.count, 1)
+            XCTAssertFalse(NativeInkComparison.equal(corrected, child.drawing))
+            let next = self.stroke(x: 110, y: 50)
+            child.drawing = PKDrawing(strokes: [raw, next])
+            controller.completeNativeStroke()
+            XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, PKDrawing(strokes: corrected.strokes + [next])))
+            XCTAssertTrue(NativeInkComparison.equal(child.drawing, model.canvas.drawing))
+        }
+    }
+
     @MainActor func testFastNextTouchDoesNotResurrectThePreviousRawStrokeAfterItsCorrection() async throws {
         try await fixture { model in
             model.editShapePreferences { $0.mode = .hold; $0.output = .editable }

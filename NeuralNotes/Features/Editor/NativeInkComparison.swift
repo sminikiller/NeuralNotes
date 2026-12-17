@@ -9,6 +9,12 @@ enum NativeInkComparison {
     static func equal(_ first: PKDrawing, _ second: PKDrawing, ignoringMarkers: Bool = false) -> Bool {
         let lhs = ignoringMarkers ? first.strokes.filter { $0.ink.inkType != .marker } : first.strokes
         let rhs = ignoringMarkers ? second.strokes.filter { $0.ink.inkType != .marker } : second.strokes
+        return equalStrokes(lhs, rhs)
+    }
+
+    /// The canvas can deliver a stroke more than once. Compare only the
+    /// gesture tail when the caller already knows that the prefix is stable.
+    static func equalStrokes(_ lhs: [PKStroke], _ rhs: [PKStroke]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         for (a, b) in zip(lhs, rhs) {
             guard a.ink.inkType == b.ink.inkType, a.ink.color.isEqual(b.ink.color), a.transform == b.transform,

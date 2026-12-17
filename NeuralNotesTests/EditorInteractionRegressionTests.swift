@@ -24,6 +24,118 @@ final class EditorInteractionRegressionTests: XCTestCase {
         }
         return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: controls, creationDate: Date()))
     }
+    func testInkRowsMatchLinearRenderingInOriginalOrderIncludingTallAndTransformedStrokes() {
+        var index = InkRowIndex<Int>()
+        var boxes: [CGRect] = []
+        func insert(_ box: CGRect) {
+            index.insert(boxes.count, in: box)
+            boxes.append(box)
+        }
+        insert(CGRect(x: 0, y: -64, width: 20, height: 900))
+        insert(CGRect(x: 8, y: 30, width: 25, height: 35))
+        insert(CGRect(x: 1, y: -100, width: 14, height: 120))
+        for i in 0..<1200 {
+            insert(CGRect(x: CGFloat(i % 41) * 9, y: CGFloat((i * 43) % 1200) - 60,
+                          width: 30, height: CGFloat(3 + i % 45)))
+        }
+        insert(CGRect(x: 4, y: -100_000, width: 25, height: 200_000))
+        for y in stride(from: -100, through: 1200, by: 13) {
+            let query = CGRect(x: 2, y: CGFloat(y), width: 48, height: 39)
+            let expected = boxes.indices.filter { boxes[$0].intersects(query) }
+            let matches = index.matches(query)
+            XCTAssertEqual(matches.values, expected)
+            XCTAssertEqual(index.intersects(query), !expected.isEmpty)
+            XCTAssertLessThan(matches.examined, 220)
+        }
+        let whole = CGRect(x: -100, y: -500, width: 600, height: 3000)
+        XCTAssertEqual(index.matches(whole).values, Array(boxes.indices))
+        XCTAssertFalse(index.intersects(CGRect(x: 800, y: -30, width: 10, height: 40)))
+        XCTAssertTrue(index.matches(.null).values.isEmpty)
+    }
+
+    @MainActor func testDensePageRepaintsOnlyNewOrChangedPenTailsAndNeverReusesThemAfterUndo() async throws {
+        try await fixture { model, host in
+            host.surface.package = model.workspace.package
+            model.chooseTool(.pen); model.editShapePreferences { $0.mode = .off }
+            let source = self.ink()
+            let points = [CGPoint(x: 90, y: 165), CGPoint(x: 340, y: 165)].enumerated().map { i, point in
+                PKStrokePoint(location: point, timeOffset: Double(i) * 0.1, size: .init(width: 24, height: 24),
+                              opacity: 0.7, force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+            let marker = PKStroke(ink: PKInk(.marker, color: .yellow), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+            var baseline = [marker]
+            for i in 0..<1000 {
+                let t = CGAffineTransform(translationX: CGFloat(i % 25) * 12, y: 220 + CGFloat(i / 25) * 8)
+                baseline.append(PKStroke(ink: source.ink, path: source.path, transform: t, mask: nil))
+            }
+            model.installNativeInk(PKDrawing(strokes: baseline))
+            host.synchronizePage(); host.layoutIfNeeded()
+            let overlay = host.markerReadability
+            overlay.layer.displayIfNeeded()
+            let visits = overlay.indexedStrokeVisits, builds = overlay.compositionBuilds
+            XCTAssertGreaterThanOrEqual(visits, baseline.count)
+            @MainActor func bluePixelCount() throws -> Int {
+                let center = host.surface.convert(CGPoint(x: 185, y: 165), to: overlay)
+                var rgba = [UInt8](repeating: 0, count: 32 * 24 * 4)
+                try rgba.withUnsafeMutableBytes { bytes in
+                    let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 32, height: 24,
+                        bitsPerComponent: 8, bytesPerRow: 32 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                    context.translateBy(x: 16 - center.x, y: 12 - center.y)
+                    overlay.layer.render(in: context)
+                }
+                return stride(from: 0, to: rgba.count, by: 4).filter {
+                    Int(rgba[$0 + 2]) > Int(rgba[$0]) + 60 && rgba[$0 + 3] > 160
+                }.count
+            }
+            let delegate = PencilCanvas.Coordinator(model: model)
+            delegate.canvasViewDidBeginUsingTool(model.canvas)
+            model.canvas.drawing = PKDrawing(strokes: baseline + [source])
+            delegate.canvasViewDrawingDidChange(model.canvas)
+            overlay.layer.displayIfNeeded()
+            let first = overlay.paintCount
+            XCTAssertEqual(try bluePixelCount(), 0)
+            XCTAssertEqual(overlay.lastPenCandidates, 1)
+            XCTAssertEqual(overlay.indexedStrokeVisits, visits)
+            // A second delivery at identical coordinates but with different
+            // ink must update the pixels. The following identical commit must not.
+            let blue = PKStroke(ink: PKInk(.pen, color: .blue), path: source.path, transform: source.transform,
+                                mask: source.mask, randomSeed: source.randomSeed)
+            model.canvas.drawing = PKDrawing(strokes: baseline + [blue])
+            delegate.canvasViewDrawingDidChange(model.canvas)
+            overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, first)
+            XCTAssertGreaterThan(try bluePixelCount(), 0)
+            let delivered = overlay.paintCount
+            delegate.canvasViewDidEndUsingTool(model.canvas)
+            model.finishInkGesture(); overlay.layer.displayIfNeeded()
+            XCTAssertEqual(overlay.paintCount, delivered)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
+            XCTAssertEqual(overlay.indexedStrokeVisits, visits)
+            XCTAssertEqual(overlay.lastPenCandidates, 1)
+            // The next stroke has no live callback. Only the previous tail
+            // joins the stable index. Confirm history still captures both.
+            model.strokeBegan()
+            model.canvas.drawing = PKDrawing(strokes: baseline + [blue, source])
+            model.strokeEnded(); model.finishInkGesture(); overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(overlay.paintCount, delivered)
+            XCTAssertEqual(overlay.indexedStrokeVisits, visits + 1)
+            XCTAssertLessThanOrEqual(overlay.lastPenCandidates, 4)
+            XCTAssertEqual(overlay.compositionBuilds, builds)
+            await model.performUndo(); host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertEqual(model.canvas.drawing.strokes.count, baseline.count + 1)
+            XCTAssertGreaterThan(overlay.indexedStrokeVisits, visits + 1)
+            await model.performUndo(); host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertEqual(model.canvas.drawing.strokes.count, baseline.count)
+            XCTAssertEqual(overlay.lastPenCandidates, 0)
+            XCTAssertEqual(try bluePixelCount(), 0)
+            await model.performRedo(); host.synchronizePage(); overlay.layer.displayIfNeeded()
+            XCTAssertGreaterThan(try bluePixelCount(), 0)
+            XCTAssertEqual(model.canvas.drawing.strokes.count, baseline.count + 1)
+            XCTAssertGreaterThan(overlay.lastPenCandidates, 0)
+        }
+    }
+
     @MainActor func testPenReusesMarkerAndPhotoCompositionAndOnlyRepaintsIntersections() async throws {
         try await fixture { model, host in
             host.surface.package = model.workspace.package

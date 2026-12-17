@@ -30,6 +30,7 @@ final class ContinuousCanvasFlow {
     private var liveSize: LiveSize?
     private(set) var layoutBuilds = 0
     private var previewTail: Task<Void, Never>?
+    private var previewAfterInk: Task<Void, Never>?
     private var tokens: [UUID: UUID] = [:]
     private var failures: [UUID: PageSnapshot] = [:]
     private var pending: Viewport?
@@ -64,6 +65,7 @@ final class ContinuousCanvasFlow {
             }
         }
         if !enabled {
+            previewAfterInk?.cancel(); previewAfterInk = nil
             for task in tasks.values { task.cancel() }; tasks = [:]; tokens = [:]
             for view in previews.values { view.removeFromSuperview() }; previews = [:]; cache = [:]; failures = [:]; pending = nil
         }
@@ -253,8 +255,27 @@ final class ContinuousCanvasFlow {
         }
     }
 
+    // Keep only one wake-up for the viewport. A long pen stroke must not
+    // accumulate waiting page snapshots, decoded drawings or stale requests.
+    private func deferPreviewDuringInk() -> Bool {
+        guard model?.hasActiveStroke == true else { return false }
+        if previewAfterInk == nil {
+            previewAfterInk = Task { [weak self] in
+                while self?.host != nil && self?.model?.hasActiveStroke == true {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.previewAfterInk = nil
+                guard self.enabled, let id = self.host?.surface.page.id, self.model?.page?.id == id,
+                      let active = self.layout.frame(id) else { return }
+                self.updatePreviews(active: active)
+            }
+        }
+        return true
+    }
+
     private func loadPreview(_ page: PageSnapshot) {
-        guard tokens[page.id] == nil, let model else { return }
+        guard tokens[page.id] == nil, let model, !deferPreviewDuringInk() else { return }
         let token = UUID(); tokens[page.id] = token
         let previous = previewTail
         tasks[page.id] = Task { [weak self, workspace = model.workspace] in
@@ -264,19 +285,18 @@ final class ContinuousCanvasFlow {
             defer { if self.tokens[page.id] == token { self.tokens.removeValue(forKey: page.id); self.tasks.removeValue(forKey: page.id) } }
             do {
                 try Task.checkCancellation()
-                let bytes = try await workspace.drawing(page)
-                try Task.checkCancellation()
-                let drawing = try bytes.map { try PKDrawing(data: $0) } ?? PKDrawing()
+                guard !self.deferPreviewDuringInk() else { return }
                 await PDFRasterCache.shared.preparePreview(page: page, package: workspace.package)
                 try Task.checkCancellation()
-                // Let the active Pencil finish before composing an offscreen neighbour.
-                for _ in 0..<12 {
-                    guard self.model?.hasActiveStroke == true else { break }
-                    try await Task.sleep(for: .milliseconds(40))
-                }
+                guard !self.deferPreviewDuringInk() else { return }
+                let bytes = try await workspace.drawing(page)
+                try Task.checkCancellation()
+                guard !self.deferPreviewDuringInk() else { return }
+                let drawing = try bytes.map { try PKDrawing(data: $0) } ?? PKDrawing()
                 let image = try await DocumentServices.compositeImage(page: page, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: CGFloat(PreviewBudget.previewDimension), pdfMode: .preview)
                 try Task.checkCancellation()
-                guard self.tokens[page.id] == token,
+                // Layered pages can suspend while reading the other layers.
+                guard self.tokens[page.id] == token, !self.deferPreviewDuringInk(),
                       self.model?.storedPage(page.id) == page else { return }
                 let imageCost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
                 let points = drawing.strokes.reduce(0) { $0 + $1.path.count }

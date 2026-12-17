@@ -108,10 +108,19 @@ final class ZoomWritingController: NSObject, PKCanvasViewDelegate {
         nativeBaselineCount = host.canvas.drawing.strokes.count
         nativeStrokeActive = true; model.strokeBegan()
     }
+    // A previous correction can leave the child on an older timeline until the
+    // next lift, even when both drawings have the same number of strokes.
+    private var synchronizedPenStart: Int? {
+        guard model.tool == .pen, model.page?.id == pageID, model.page?.layers == nil,
+              copiedGeneration == model.inkDisplayGeneration,
+              model.inkGestureBaseline?.strokes.count == nativeBaselineCount else { return nil }
+        return nativeBaselineCount
+    }
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !installing, canvasView === host.canvas, nativeStrokeActive else { return }
         host.layeredScene.inkDidChange()
-        host.updateNativeInkVisibility(); host.markerReadability.update(host, forceInk: true)
+        host.updateNativeInkVisibility()
+        host.markerReadability.update(host, forceInk: true, penStart: synchronizedPenStart)
     }
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         guard nativeStrokeActive, canvasView === host.canvas else { return }
@@ -138,13 +147,22 @@ final class ZoomWritingController: NSObject, PKCanvasViewDelegate {
         if !changed {
             model.cancelGuidedInk(model.canvas.drawing); installing = false; syncFromMain(); return
         }
+        let penStart = synchronizedPenStart
         if model.page?.id == pageID {
             model.installNativeInk(drawing); model.strokeEnded(); model.finishInkGesture()
             if model.editBeforeGesture != nil { model.cancelGuidedInk(model.canvas.drawing) }
         }
         installing = false
-        if !beginningNativeTouch {
-            replaceChild(model.canvas.drawing); copiedGeneration = model.inkDisplayGeneration
+        let committed = model.canvas.drawing
+        if let penStart, committed.strokes.count == delivered.strokes.count,
+           NativeInkComparison.equalStrokes(Array(committed.strokes.dropFirst(penStart)), added) {
+            // The child already displays the committed ink. Adopt the main
+            // generation before layout, including when no live callback arrived.
+            copiedGeneration = model.inkDisplayGeneration
+            if !beginningNativeTouch { host.canvas.undoManager?.removeAllActions() }
+            host.markerReadability.update(host, penStart: penStart)
+        } else if !beginningNativeTouch {
+            replaceChild(committed); copiedGeneration = model.inkDisplayGeneration
         }
         syncFromMain()
         if let stroke = added.last, stroke.path.count > 0 {
