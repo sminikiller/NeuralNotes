@@ -11,7 +11,6 @@ struct EditorQuickToolbar: View {
     @State private var paletteOpen = false
     @State private var rowWidth: CGFloat = 0
     @State private var selectionOpen = false
-    @State private var transferOpen = false
     @State private var lensOpen = false
     @State private var optionsTool: WorkspaceTool?
     @State private var allToolsOpen = false
@@ -19,10 +18,6 @@ struct EditorQuickToolbar: View {
     private var vertical: Bool { model.currentWorkspace.dock.vertical }
     private var popoverEdge: Edge {
         switch model.currentWorkspace.dock { case .trailing: return .trailing; case .leading: return .leading; case .bottom: return .bottom; case .top: return .top }
-    }
-    private var hasSelection: Bool { !model.selectedIDs.isEmpty || model.selectionIncludesInk }
-    private var selectedImage: Bool {
-        model.selectedIDs.count == 1 && !model.selectionIncludesInk && model.page?.images.contains(where: { $0.id == model.selectedObjectID }) == true
     }
     var body: some View {
         VStack(spacing: 8) {
@@ -140,18 +135,90 @@ struct EditorQuickToolbar: View {
         }.accessibilityLabel("Colore \(color.hex)").accessibilityAddTraits(InkColor(model.ink) == color ? .isSelected : [])
     }
     private var selectionBar: some View {
-        SelectionActionStrip(selectAll: selectAllButton, editing: editingCommands,
-                             contextual: contextualCommands, options: selectionOptions)
-            .sheet(isPresented: $transferOpen) { SelectionDestinationPanel(model: model) }
+        // Measure alternative rows with one snapshot of the selection. Don't
+        // rescan all page elements for each candidate width.
+        let ids = model.selectedIDs
+        let image = ids.count == 1 && !model.selectionIncludesInk &&
+            model.page?.images.contains(where: { ids.contains($0.id) }) == true
+        let style = (!ids.isEmpty && model.page?.shapes?.contains(where: { ids.contains($0.id) }) == true) ||
+            model.selectedConnector != nil
+        return SelectionActionStrip(model: model, crop: crop, study: study, selectionOpen: $selectionOpen,
+                                    hasSelection: !ids.isEmpty || model.selectionIncludesInk, selectedImage: image,
+                                    showsAlignment: model.arrangementCount >= 2, showsStyle: style)
+    }
+}
+
+/// Fit whole controls to the editor pane. In a narrow split or side popover
+/// the same commands move into the menu, keeping the canvas height unchanged.
+@MainActor
+private struct SelectionActionStrip: View {
+    let model: EditorViewModel
+    let crop: () -> Void
+    let study: () -> Void
+    @Binding var selectionOpen: Bool
+    @State private var transferOpen = false
+
+    let hasSelection: Bool
+    let selectedImage: Bool
+    let showsAlignment: Bool
+    let showsStyle: Bool
+
+    private enum Density { case labels, compact, shortcuts, menu }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(.labels)
+            row(.compact)
+            row(.shortcuts)
+            row(.menu)
+        }
+        .buttonStyle(EditorIconButtonStyle())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("selectionActionsBar")
+        .sheet(isPresented: $transferOpen) { SelectionDestinationPanel(model: model) }
     }
 
-    private var selectAllButton: some View {
+    private func row(_ density: Density) -> some View {
+        let showsContext = density == .labels || density == .compact
+        return HStack(spacing: density == .labels ? 8 : 4) {
+            if showsContext { selectAll.labelStyle(.iconOnly) }
+            if density == .labels {
+                editing
+            } else if density != .menu {
+                editing.labelStyle(.iconOnly)
+            }
+            if showsContext { contextual }
+            Menu {
+                if !showsContext {
+                    Section {
+                        selectAll
+                        if density == .menu { editing }
+                        contextual
+                    }
+                }
+                SelectionActionOptions(model: model, study: study, hasSelection: hasSelection,
+                                       selectedImage: selectedImage, showsStyle: showsStyle)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "ellipsis.circle")
+                    if showsContext { Text("Azioni") }
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Azioni sulla selezione").help("Azioni sulla selezione")
+            .accessibilityIdentifier("selectionMoreActions")
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var selectAll: some View {
         Button("Seleziona tutto", systemImage: "checkmark.square") { model.selectAll() }
             .accessibilityValue(Text(hasSelection ? "Selezione attiva" : "Nessuna selezione"))
             .help("Seleziona tutto")
     }
 
-    @ViewBuilder private var editingCommands: some View {
+    @ViewBuilder private var editing: some View {
         if hasSelection {
             Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
                 .accessibilityLabel("Copia selezione").help("Copia selezione")
@@ -169,7 +236,7 @@ struct EditorQuickToolbar: View {
         }
     }
 
-    @ViewBuilder private var contextualCommands: some View {
+    @ViewBuilder private var contextual: some View {
         if hasSelection { SelectionTransferButton { transferOpen = true } }
         if hasSelection && model.pages.count > 1 {
             Button("Miniature", systemImage: "rectangle.grid.1x2") {
@@ -179,21 +246,31 @@ struct EditorQuickToolbar: View {
             .accessibilityLabel("Trascina sulle miniature").help("Trascina sulle miniature")
             .accessibilityIdentifier("selectionPageDrag")
         }
-        if model.arrangementCount >= 2 { SelectionAlignmentMenu(model: model) }
-        if !model.selectedShapes.isEmpty || model.selectedConnector != nil {
+        if showsAlignment { SelectionAlignmentMenu(model: model) }
+        if showsStyle {
             Button("Stile", systemImage: "slider.horizontal.3") { model.editSelection() }
                 .accessibilityIdentifier("selectionShapeStyle")
         }
         if model.selectionIncludesInk { HandwritingMenu(model: model) }
     }
+}
 
-    @ViewBuilder private var selectionOptions: some View {
+/// Keep the editor's nested menus out of the adaptive row's generic type.
+@MainActor
+private struct SelectionActionOptions: View {
+    @Bindable var model: EditorViewModel
+    let study: () -> Void
+    let hasSelection: Bool
+    let selectedImage: Bool
+    let showsStyle: Bool
+
+    var body: some View {
         if hasSelection {
             Section {
                 if selectedImage {
                     Button("Duplica", systemImage: "plus.square.on.square") { model.duplicateSelectedObject() }
                 } else { SelectionEditButtons(model: model, includesCut: false) }
-                if model.selectedIDs.count == 1, model.selectedShapes.isEmpty, model.selectedConnector == nil {
+                if model.selectedIDs.count == 1, !showsStyle {
                     Button("Modifica oggetto", systemImage: "pencil") { model.editSelection() }
                 }
             }
@@ -240,62 +317,6 @@ struct EditorQuickToolbar: View {
             }))
             if model.page?.lockedObjects?.isEmpty == false { Button("Sblocca tutti gli oggetti") { model.unlockObjects() } }
         }
-    }
-}
-
-/// Fit whole controls to the editor pane. In a narrow split or side popover
-/// the same commands move into the menu, keeping the canvas height unchanged.
-private struct SelectionActionStrip<All: View, Editing: View, Contextual: View, Options: View>: View {
-    let selectAll: All
-    let editing: Editing
-    let contextual: Contextual
-    let options: Options
-
-    private enum Density { case labels, compact, shortcuts, menu }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(.labels)
-            row(.compact)
-            row(.shortcuts)
-            row(.menu)
-        }
-        .buttonStyle(EditorIconButtonStyle())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("selectionActionsBar")
-    }
-
-    private func row(_ density: Density) -> some View {
-        let showsContext = density == .labels || density == .compact
-        return HStack(spacing: density == .labels ? 8 : 4) {
-            if showsContext { selectAll.labelStyle(.iconOnly) }
-            if density == .labels {
-                editing
-            } else if density != .menu {
-                editing.labelStyle(.iconOnly)
-            }
-            if showsContext { contextual }
-            Menu {
-                if !showsContext {
-                    Section {
-                        selectAll
-                        if density == .menu { editing }
-                        contextual
-                    }
-                }
-                options
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "ellipsis.circle")
-                    if showsContext { Text("Azioni") }
-                }
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Azioni sulla selezione").help("Azioni sulla selezione")
-            .accessibilityIdentifier("selectionMoreActions")
-        }
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
