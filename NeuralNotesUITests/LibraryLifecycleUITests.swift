@@ -59,18 +59,40 @@ final class LibraryLifecycleUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["libraryCollectionTitle"].label, "Esami")
         let originalID = book.identifier
         XCTAssertTrue(originalID.hasPrefix("notebook-"))
-        XCTAssertEqual(book.value as? String, "Cartella Corso › Esami")
+        let status = "Cartella Corso › Esami, Solo sull’iPad"
+        XCTAssertEqual(book.value as? String, status)
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
         let reloaded = app.buttons[originalID]
         XCTAssertTrue(reloaded.waitForExistence(timeout: 10))
-        XCTAssertEqual(reloaded.value as? String, "Cartella Corso › Esami")
+        XCTAssertEqual(reloaded.value as? String, status)
         XCTAssertEqual(app.staticTexts["libraryCollectionTitle"].label, "La tua libreria")
-        let after = XCTAttachment(screenshot: app.screenshot())
-        after.name = "library-folder-reopened"
-        after.lifetime = .keepAlways
-        add(after)
+        let toggle = app.buttons["toggleLibraryLayoutButton"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let initialLabel = toggle.label
+        XCTAssertTrue(["Vista elenco", "Vista griglia"].contains(initialLabel))
+        var gridHeight: CGFloat = 0, listHeight: CGFloat = 0
+        for _ in 0..<2 {
+            let inGrid = toggle.label == "Vista elenco"
+            XCTAssertTrue(reloaded.waitForExistence(timeout: 8))
+            XCTAssertEqual(reloaded.label, "Calcolo")
+            XCTAssertEqual(reloaded.value as? String, status)
+            XCTAssertTrue(reloaded.isHittable)
+            if inGrid { gridHeight = reloaded.frame.height } else { listHeight = reloaded.frame.height }
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = inGrid ? "library-folder-reopened" : "library-folder-list"
+            shot.lifetime = .keepAlways
+            add(shot)
+            toggle.tap()
+            let nextLabel = inGrid ? "Vista griglia" : "Vista elenco"
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", nextLabel), object: toggle)
+            wait(for: [changed], timeout: 8)
+        }
+        XCTAssertGreaterThan(listHeight, 0)
+        XCTAssertGreaterThan(gridHeight, listHeight)
+        XCTAssertEqual(toggle.label, initialLabel)
+        XCTAssertEqual(reloaded.value as? String, status)
         reloaded.tap()
         XCTAssertTrue(app.staticTexts["openedNotebookTitle"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["openedNotebookTitle"].label, "Calcolo")

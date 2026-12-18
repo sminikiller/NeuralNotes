@@ -388,12 +388,13 @@ struct LibraryView: View {
     }
 
     private func notebookLink(_ notebook: Notebook, compact: Bool) -> some View {
-        NavigationLink(value: notebook.id) {
+        let storage = NotebookCloudBadge.current(for: notebook.documentID)
+        return NavigationLink(value: notebook.id) {
             Group {
                 if compact {
                     HStack(spacing: 16) {
                         LibraryNotebookCover(notebook: notebook, library: model, compact: true)
-                        notebookCaption(notebook)
+                        notebookCaption(notebook, storage: storage)
                         Spacer()
                         Image(systemName: "chevron.right").foregroundStyle(.secondary)
                     }
@@ -401,8 +402,7 @@ struct LibraryView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         LibraryNotebookCover(notebook: notebook, library: model)
-                            .overlay(alignment: .bottomLeading) { NotebookCloudBadge(documentID: notebook.documentID).padding(8) }
-                        notebookCaption(notebook).padding(.horizontal, 4)
+                        notebookCaption(notebook, storage: storage).padding(.horizontal, 4)
                     }
                 }
             }
@@ -411,7 +411,7 @@ struct LibraryView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("notebook-\(notebook.id.uuidString)")
         .accessibilityLabel(notebook.title)
-        .accessibilityValue(Text(notebookStatus(notebook)))
+        .accessibilityValue(Text(notebookStatus(notebook, storage: storage.title)))
         .accessibilityHint("Apri il quaderno. Altre azioni nel menu contestuale.")
         .contextMenu {
             Button("Modifica e rinomina", systemImage: "pencil") { sheet = .editNotebook(notebook) }
@@ -430,7 +430,7 @@ struct LibraryView: View {
         .accessibilityAction(named: "Sposta nel cestino") { pendingDeletion = notebook }
     }
 
-    private func notebookStatus(_ notebook: Notebook) -> String {
+    private func notebookStatus(_ notebook: Notebook, storage: String) -> String {
         var labels: [String] = []
         if let id = notebook.folderID { labels.append("Cartella \(model.folderTree.path(id))") }
         if notebook.isFavorite { labels.append("Preferito") }
@@ -442,10 +442,11 @@ struct LibraryView: View {
                 labels.append(more == 1 ? "Un altro tag" : "Altri \(more) tag")
             }
         }
+        labels.append(storage)
         return labels.joined(separator: ", ")
     }
 
-    private func notebookCaption(_ notebook: Notebook) -> some View {
+    private func notebookCaption(_ notebook: Notebook, storage: NotebookCloudBadge) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(notebook.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
@@ -459,9 +460,7 @@ struct LibraryView: View {
             if let tags = model.organization[notebook.id]?.tags, !tags.isEmpty {
                 Text(tags.prefix(3).map { "#" + $0 }.joined(separator: "  ")).font(.caption2).foregroundStyle(Brand.accent).lineLimit(1)
             }
-            Text(notebook.updatedAt.formatted(date: .abbreviated, time: .omitted))
-                .font(.caption).foregroundStyle(.secondary)
-            if !usesGrid { NotebookCloudBadge(documentID: notebook.documentID) }
+            storage.withModificationDate(notebook.updatedAt)
         }
     }
 

@@ -1,11 +1,35 @@
 import XCTest
 import SwiftData
+import SwiftUI
 import UIKit
 import PDFKit
 import NeuralNotesCore
 @testable import NeuralNotes
 
 final class LibraryPersistenceTests: XCTestCase {
+    @MainActor
+    func testNotebookStorageCaptionWrapsAtGridWidthAndWithLargerText() {
+        let conflict = NotebookCloudBadge(title: "Conflitto · versioni conservate", icon: "exclamationmark.icloud", conflict: true)
+        let local = NotebookCloudBadge(title: "Solo sull’iPad", icon: "internaldrive")
+        let updated = Date(timeIntervalSince1970: 1_798_000_000)
+        @MainActor func measure(_ status: NotebookCloudBadge, width: CGFloat, type: DynamicTypeSize) -> CGSize {
+            let caption = status.withModificationDate(updated).environment(\.dynamicTypeSize, type)
+            let hosting = UIHostingController(rootView: caption)
+            let size = hosting.sizeThatFits(in: CGSize(width: width, height: 900))
+            XCTAssertGreaterThan(size.height, 0)
+            XCTAssertLessThanOrEqual(size.width, width + 1)
+            return size
+        }
+        // The narrowest grid cell is 150 pt, including 4 pt on each side.
+        let wide = measure(local, width: 420, type: .large)
+        let narrow = measure(local, width: 142, type: .large)
+        let wrapped = measure(conflict, width: 142, type: .large)
+        let accessible = measure(conflict, width: 142, type: .accessibility2)
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        XCTAssertGreaterThan(wrapped.height, narrow.height)
+        XCTAssertGreaterThan(accessible.height, wrapped.height)
+    }
+
     @MainActor
     func testRestoringFromTrashClearsOnlyTheMatchingUndoAndPreservesBothDocuments() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
