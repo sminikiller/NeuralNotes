@@ -43,8 +43,14 @@ struct LibraryView: View {
     @State private var importingNotebook = false
     @SceneStorage("desk.session") private var savedSession = ""
     @AppStorage("desk.lastSession") private var lastSession = ""
-    @State private var resumeNotebook: Notebook?
-    @State private var resumeEditor: EditorViewModel?
+    // Present the model with the notebook. A separate optional captured by
+    // the cover's closure could still be nil on the first opening from search.
+    private struct PresentedDesk: Identifiable {
+        let notebook: Notebook
+        let editor: EditorViewModel
+        var id: UUID { notebook.id }
+    }
+    @State private var presentedDesk: PresentedDesk?
     @State private var checkedResume = false
 
     private var navigationShell: some View {
@@ -83,18 +89,13 @@ struct LibraryView: View {
                 guard let data = candidate.data(using: .utf8), let stored = try? JSONDecoder().decode(DeskSession.self, from: data) else { continue }
                 let valid = stored.available(in: Set(model.notebooks.map(\.id)))
                 if let notebook = model.notebooks.first(where: { $0.id == valid.selectedID }) {
-                    do {
-                        resumeEditor = EditorViewModel(workspace: try model.workspace(notebook))
-                        resumeNotebook = notebook
-                    } catch { model.errorMessage = error.localizedDescription }
+                    openImmediately(notebook)
                     break
                 }
             }
         }
-        .fullScreenCover(item: $resumeNotebook, onDismiss: { resumeEditor = nil; openPendingSpotlight() }) { notebook in
-            if let resumeEditor {
-                NotebookDesk(notebook: notebook, model: resumeEditor, library: model)
-            }
+        .fullScreenCover(item: $presentedDesk, onDismiss: openPendingSpotlight) { desk in
+            NotebookDesk(notebook: desk.notebook, model: desk.editor, library: model)
         }
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             if let value = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, let id = SystemSearchIdentity.documentID(from: value) {
@@ -202,11 +203,13 @@ struct LibraryView: View {
     }
 
     private func openImmediately(_ book: Notebook) {
-        do { resumeEditor = EditorViewModel(workspace: try model.workspace(book)); resumeNotebook = book }
-        catch { model.errorMessage = error.localizedDescription }
+        do {
+            let editor = EditorViewModel(workspace: try model.workspace(book))
+            presentedDesk = PresentedDesk(notebook: book, editor: editor)
+        } catch { model.errorMessage = error.localizedDescription }
     }
     private func openPendingSpotlight() {
-        guard resumeNotebook == nil, let id = pendingSpotlight else { return }
+        guard presentedDesk == nil, let id = pendingSpotlight else { return }
         pendingSpotlight = nil
         if let book = model.notebooks.first(where: { $0.documentID == id }) { openImmediately(book) }
         else { model.errorMessage = "Il quaderno trovato da Spotlight non è più in questa libreria." }
@@ -272,9 +275,11 @@ struct LibraryView: View {
             do {
                 let editor = EditorViewModel(workspace: try model.workspace(book)); await editor.open()
                 guard editor.hasLease, editor.page != nil else { model.errorMessage = editor.error; _ = await editor.close(); return }
+                // EditorView consumes this after mounting the selected desk.
+                // Audio must not start underneath the library.
+                guard presentedDesk == nil else { _ = await editor.close(); return }
                 editor.enqueueGlobalSearch(destination)
-                await editor.consumeGlobalSearch()
-                resumeEditor = editor; resumeNotebook = book
+                presentedDesk = PresentedDesk(notebook: book, editor: editor)
             } catch { model.errorMessage = error.localizedDescription }
         }
     }

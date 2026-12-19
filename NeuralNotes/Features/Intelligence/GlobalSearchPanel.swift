@@ -112,7 +112,8 @@ struct GlobalSearchPanel: View {
     private func resultButton(_ hit: Hit, key: SearchKey) -> some View {
         Button {
             guard key == searchKey else { return }
-            dismiss(); open(hit.notebook, EditorSearchDestination(hit: hit.chunk, query: key.request.text))
+            open(hit.notebook, EditorSearchDestination(hit: hit.chunk, query: key.request.text))
+            dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(hit.notebook.title).font(.headline)
