@@ -8,13 +8,18 @@ final class LibraryOCRIndexer {
     private(set) var running = false
     private(set) var status = ""
     private(set) var failures = 0
+    private(set) var revision = 0
     @ObservationIgnored private var job: Task<Void, Never>?
     func start(_ library: LibraryViewModel) {
         guard !running else { return }; running = true; failures = 0
         let books = library.notebooks
         job = Task {
-            defer { running = false; job = nil }
             var count = 0
+            defer {
+                running = false; job = nil
+                // Refresh a pending query once per batch, even on pause.
+                if count > 0 { revision += 1 }
+            }
             for book in books {
                 do {
                     try Task.checkCancellation()
@@ -49,10 +54,11 @@ final class LibraryOCRIndexer {
         }
         let bytes = try await workspace.drawing(page)
         let drawing = try bytes.map { try PKDrawing(data: $0) } ?? PKDrawing()
-        var visual = page; visual.texts = []; visual.tapes = []; visual.shapes = []
+        var visual = page; visual.texts = []; visual.tapes = []; visual.shapes = []; visual.connectors = []
         let image = try await DocumentServices.compositeImage(page: visual, drawing: drawing, drawingLayerID: page.id, workspace: workspace, maxDimension: 1600, layers: .all)
-        guard let data = image.pngData() else { throw CocoaError(.fileReadCorruptFile) }
-        let text = try await VisionOCRService().recognize(image: data).map(\.text).joined(separator: "\n")
+        try Task.checkCancellation()
+        guard let bitmap = image.cgImage else { throw CocoaError(.fileReadCorruptFile) }
+        let text = try await VisionOCRService().recognize(bitmap: OCRBitmap(image: bitmap)).map(\.text).joined(separator: "\n")
         try Task.checkCancellation()
         return try await workspace.storeAutomaticOCR(pageID: id, revision: page.revision, text: text)
     }

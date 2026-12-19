@@ -19,8 +19,7 @@ public actor DocumentWorkspace {
     public nonisolated let package: URL
     private let notebookID: UUID
     public nonisolated let documentID: UUID
-    private var searchDirty = true
-    private var searchChunks: [IndexedChunk] = []
+    private var cachedSearch: SearchSnapshot?
     private var cachedCloudDigest: (metadata: String, digest: String)?
     public func cloudDigest(metadata: Notebook) throws -> String {
         let key = "\(metadata.title)|\(metadata.cover.rawValue)|\(metadata.isFavorite)"
@@ -28,7 +27,7 @@ public actor DocumentWorkspace {
         let digest = try SnapshotDigest.package(package, metadata: metadata)
         cachedCloudDigest = (key, digest); return digest
     }
-    public func invalidateDerivedSearch() { searchDirty = true; searchChunks = []; ocrCache = nil; cachedCloudDigest = nil }
+    public func invalidateDerivedSearch() { cachedSearch = nil; ocrCache = nil; cachedCloudDigest = nil }
     private var ocrCache: [String: AutomaticOCRPage]?
     var drawingReachability: DrawingReachability?
     var drawingReferenceScanFailed = false
@@ -61,7 +60,7 @@ public actor DocumentWorkspace {
         let live = Set(try manifest().pageIDs.map(\.uuidString)); value = value.filter { live.contains($0.key) }
         try FileManager.default.createDirectory(at: ocrCacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(value).write(to: ocrCacheURL, options: .atomic)
-        ocrCache = value; searchDirty = true; return true
+        ocrCache = value; cachedSearch = nil; return true
     }
     /// Pages still without searchable text: PDF pages whose text layer was not read
     /// at import (large PDFs), at their current revision.
@@ -83,11 +82,15 @@ public actor DocumentWorkspace {
         let live = Set(try manifest().pageIDs.map(\.uuidString)); value = value.filter { live.contains($0.key) }
         try FileManager.default.createDirectory(at: ocrCacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(value).write(to: ocrCacheURL, options: .atomic)
-        ocrCache = value; searchDirty = true; return stored
+        ocrCache = value; cachedSearch = nil; return stored
     }
 
     public func indexedChunks() throws -> [IndexedChunk] {
-        if !searchDirty { return searchChunks }
+        try searchSnapshot().chunks
+    }
+
+    func searchSnapshot() throws -> SearchSnapshot {
+        if let cachedSearch { return cachedSearch }
         let ids = try manifest().pageIDs
         let paths = ["manifest.json", "catalog.json"] + ids.map { "pages/\($0).json" }
         let generation = try (paths.map { path -> String in
@@ -98,18 +101,19 @@ public actor DocumentWorkspace {
         } + ["ocr:\((try? ocrCacheURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0)"]).joined(separator: "|")
         let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NeuralNotesSearch").appendingPathComponent("\(documentID).json")
-        if let data = try? Data(contentsOf: cache), let snapshot = try? JSONDecoder().decode(SearchSnapshot.self, from: data),
-           snapshot.format == SearchSnapshot.currentFormat, snapshot.generation == generation {
-            searchChunks = snapshot.chunks
+        let snapshot: SearchSnapshot
+        if let data = try? Data(contentsOf: cache), let saved = try? JSONDecoder().decode(SearchSnapshot.self, from: data),
+           saved.format == SearchSnapshot.currentFormat, saved.generation == generation {
+            snapshot = saved
         } else {
             let ocr = loadOCRCache()
-            let snapshot = SearchSnapshot.make(pages: try pages(), catalog: try catalog(), documentID: documentID, generation: generation, automaticOCR: ocr)
-            searchChunks = snapshot.chunks
+            snapshot = SearchSnapshot.make(pages: try pages(), catalog: try catalog(), documentID: documentID, generation: generation, automaticOCR: ocr)
             // Derived-data failures never fail a notebook save or search.
             try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: cache, options: .atomic) }
         }
-        searchDirty = false; return searchChunks
+        cachedSearch = snapshot
+        return snapshot
     }
 
     public init(package: URL, documentID: UUID, notebookID: UUID) {
@@ -575,7 +579,7 @@ public actor DocumentWorkspace {
             _ = try NativePackageFormat.requiringLayers(in: package, manifest: manifest())
             layerFormatReady = true
         }
-        searchDirty = true
+        cachedSearch = nil
         cachedCloudDigest = nil
         if path == "catalog.json" { try CatalogRecovery.preserveCurrent(in: package) }
         if path == "manifest.json" {

@@ -209,6 +209,114 @@ final class EditorInteractionRegressionTests: XCTestCase {
         }
     }
 
+    @MainActor func testSwitchingSearchSourceOnSamePageCentersOnlyTheSelectedPDFOrTypedWord() async throws {
+        try await fixture { model, host in
+            var page = try XCTUnwrap(model.page)
+            let file = "attachments/search-source.pdf"
+            let url = try await model.workspace.url(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let sheet = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+            let pdfPoint = CGPoint(x: 420, y: sheet.maxY - 112)
+            try UIGraphicsPDFRenderer(bounds: sheet).writePDF(to: url) { output in
+                output.beginPage()
+                ("Energia" as NSString).draw(at: pdfPoint, withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+            }
+            let typed = TextElement(text: "Energia")
+            page.texts = [typed]; page.pdfFile = file; page.pdfIndex = 0
+            model.page = page
+            host.surface.package = model.workspace.package
+            await PDFRasterCache.shared.preparePreview(page: page, package: model.workspace.package)
+            host.synchronizePage(); host.layoutIfNeeded()
+
+            let overlay = host.searchHighlight
+            let pdfArea = CGRect(origin: pdfPoint, size: CGSize(width: 130, height: 40))
+            let typedArea = RichText.bounds(typed, pageHeight: page.height)
+            @MainActor func assertFocus(in expected: CGRect, awayFrom other: CGRect) throws {
+                XCTAssertFalse(overlay.isResolving)
+                XCTAssertFalse(overlay.isHidden)
+                XCTAssertEqual(overlay.highlightedRects.count, 1)
+                let box = try XCTUnwrap(overlay.highlightedRects.first)
+                XCTAssertTrue(expected.intersects(box))
+                XCTAssertTrue(host.bounds.contains(host.surface.convert(CGPoint(x: box.midX, y: box.midY), to: host)))
+                XCTAssertFalse(host.bounds.intersects(host.surface.convert(other, to: host)))
+            }
+
+            model.searchFocus = SearchFocusRequest(pageID: page.id, query: "energia", kind: .pdf)
+            host.alignSurface()
+            let deadline = Date().addingTimeInterval(5)
+            while (overlay.isResolving || overlay.highlightedRects.isEmpty) && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try assertFocus(in: pdfArea, awayFrom: typedArea)
+
+            // Same page, revision and query. The source alone changes, and
+            // native text geometry must not start another asynchronous search.
+            let textHit = IndexedChunk(text: "Energia", reference: SourceReference(
+                documentID: model.workspace.documentID, pageID: page.id), kind: .text)
+            model.enqueueGlobalSearch(EditorSearchDestination(hit: textHit, query: "energia"))
+            await model.consumeGlobalSearch()
+            XCTAssertEqual(model.searchFocus?.kind, .text)
+            host.alignSurface()
+            try assertFocus(in: typedArea, awayFrom: pdfArea)
+            host.canvas.setContentOffset(CGPoint(x: 0, y: 520), animated: false)
+            let manualOffset = host.canvas.contentOffset
+            host.alignSurface()
+            XCTAssertEqual(host.canvas.contentOffset, manualOffset)
+
+            // Reopening the same hit deliberately recenters. A PDF task
+            // superseded before it can finish must not change this focus.
+            model.searchFocus = SearchFocusRequest(pageID: page.id, query: "energia", kind: .pdf)
+            host.alignSurface()
+            XCTAssertTrue(overlay.isResolving)
+            model.searchFocus = EditorSearchDestination(hit: textHit, query: "energia").focus
+            host.alignSurface()
+            await Task.yield()
+            try assertFocus(in: typedArea, awayFrom: pdfArea)
+            model.searchFocus = nil; host.alignSurface()
+            XCTAssertTrue(overlay.isHidden)
+            XCTAssertTrue(overlay.highlightedRects.isEmpty)
+            await PDFRasterCache.shared.waitUntilIdle()
+        }
+    }
+
+    @MainActor func testSearchOnOpeningANotebookSurvivesFirstPageFit() async throws {
+        try await fixture { model, host in
+            var page = try XCTUnwrap(model.page)
+            var word = TextElement(text: "Motore"); word.y = page.height - 90
+            page.texts = [word]; model.page = page
+            host.resetPage()
+            model.searchFocus = SearchFocusRequest(pageID: page.id, query: "motore", kind: .text)
+            host.synchronizePage(); host.layoutIfNeeded()
+            let box = try XCTUnwrap(host.searchHighlight.highlightedRects.first)
+            XCTAssertTrue(host.bounds.contains(host.surface.convert(CGPoint(x: box.midX, y: box.midY), to: host)))
+            XCTAssertGreaterThan(host.canvas.zoomScale, host.canvas.minimumZoomScale)
+            XCTAssertFalse(host.bounds.contains(host.surface.convert(CGPoint(x: 350, y: 80), to: host)))
+        }
+    }
+
+    @MainActor func testTextSearchSkipsHiddenAndTransparentLayersButFindsLockedText() async throws {
+        try await fixture { model, host in
+            defer { host.layeredScene.reset() }
+            var page = try XCTUnwrap(model.page)
+            let hidden = PageLayer(name: "Nascosto", isVisible: false)
+            var transparent = PageLayer(name: "Trasparente"); transparent.opacity = 0
+            let locked = PageLayer(name: "Bloccato", isLocked: true)
+            page.layers = [PageLayer(id: page.id, name: "Base"), hidden, transparent, locked]
+            var a = TextElement(text: "Energia"); a.layerID = hidden.id
+            var b = TextElement(text: "Energia"); b.layerID = transparent.id; b.y = 310
+            var c = TextElement(text: "Energia"); c.layerID = locked.id; c.y = 850
+            page.texts = [a, b, c]; model.page = page
+            host.surface.package = model.workspace.package
+            host.synchronizePage()
+            model.searchFocus = SearchFocusRequest(pageID: page.id, query: "energia", kind: .text)
+            host.alignSurface()
+            XCTAssertFalse(host.searchHighlight.isResolving)
+            XCTAssertEqual(host.searchHighlight.highlightedRects.count, 1)
+            let box = try XCTUnwrap(host.searchHighlight.highlightedRects.first)
+            XCTAssertTrue(RichText.bounds(c, pageHeight: page.height).intersects(box))
+        }
+    }
+
     @MainActor func testAppendingDistantPDFWordKeepsFreehandOverlayUntilIntersection() async throws {
         try await fixture { model, host in
             let package = model.workspace.package

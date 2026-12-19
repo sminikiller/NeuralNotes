@@ -4,7 +4,8 @@ import NeuralNotesCore
 @MainActor
 struct GlobalSearchPanel: View {
     let library: LibraryViewModel
-    let open: (Notebook, SourceReference, String) -> Void
+    var editor: EditorViewModel? = nil
+    let open: (Notebook, EditorSearchDestination) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var response: SearchResponse?
@@ -18,32 +19,40 @@ struct GlobalSearchPanel: View {
         let notebook: Notebook
         let chunk: IndexedChunk
     }
-    private struct SearchResponse {
+    private struct SearchKey: Equatable {
         let request: LibrarySearchRequest
+        let libraryRevision: Int
+        let indexRevision: Int
+    }
+    private struct SearchResponse {
+        let key: SearchKey
         let hits: [Hit]
         let error: String?
     }
     private static let resultLimit = 200
 
     var body: some View {
-        let request = searchRequest
+        let key = searchKey
         NavigationStack {
             List {
-                indexingPreferences
-                indexControls
                 filters
-                results(for: request)
+                results(for: key)
+                Section("Indicizzazione") {
+                    indexControls
+                    indexingPreferences
+                }
             }.navigationTitle("Cerca negli appunti")
-                .searchable(text: $query, prompt: "Tutti i quaderni")
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Tutti i quaderni")
                 .task(id: spotlight) { await SpotlightIndexer.shared.update(library) }
-                .task(id: request) { await search(request) }
+                .task(id: key) { await search(key) }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } } }
                 .onDisappear { indexer.stop() }
         }
     }
 
-    private var searchRequest: LibrarySearchRequest? {
-        LibrarySearchRequest(query, kind: kind, folderID: onlyFolder ? library.currentFolderID : nil)
+    private var searchKey: SearchKey? {
+        guard let request = LibrarySearchRequest(query, kind: kind, folderID: onlyFolder ? library.currentFolderID : nil) else { return nil }
+        return SearchKey(request: request, libraryRevision: LibraryRevision.shared.value, indexRevision: indexer.revision)
     }
 
     @ViewBuilder private var indexingPreferences: some View {
@@ -75,11 +84,12 @@ struct GlobalSearchPanel: View {
         if library.currentFolderID != nil { Toggle("Solo questa cartella e sottocartelle", isOn: $onlyFolder) }
     }
 
-    @ViewBuilder private func results(for request: LibrarySearchRequest?) -> some View {
-        if let request {
-            if let response, response.request == request {
+    @ViewBuilder private func results(for key: SearchKey?) -> some View {
+        if let key {
+            let request = key.request
+            if let response, response.key == key {
                 if let error = response.error { Text(error).foregroundStyle(.orange) }
-                ForEach(response.hits) { hit in resultButton(hit, request: request) }
+                ForEach(response.hits) { hit in resultButton(hit, key: key) }
                 if response.hits.isEmpty && response.error == nil {
                     if request.kind != nil || request.folderID != nil {
                         Button("Nessun risultato. Rimuovi i filtri") { kind = nil; onlyFolder = false }
@@ -99,24 +109,39 @@ struct GlobalSearchPanel: View {
         }
     }
 
-    private func resultButton(_ hit: Hit, request: LibrarySearchRequest) -> some View {
+    private func resultButton(_ hit: Hit, key: SearchKey) -> some View {
         Button {
-            guard request == searchRequest else { return }
-            dismiss(); open(hit.notebook, hit.chunk.reference, request.text)
+            guard key == searchKey else { return }
+            dismiss(); open(hit.notebook, EditorSearchDestination(hit: hit.chunk, query: key.request.text))
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(hit.notebook.title).font(.headline)
-                SearchResultText(text: hit.chunk.text, query: request.text)
+                SearchResultText(text: hit.chunk.text, query: key.request.text)
                 if let time = hit.chunk.reference.seconds { Text("Audio · \(TranscriptText.clock(time))").font(.caption) }
                 else { Text(hit.chunk.kind?.title ?? "Pagina del quaderno").font(.caption).foregroundStyle(.secondary) }
             }
-        }
+        }.accessibilityIdentifier("globalSearchHit-\(hit.id)")
     }
-    private func search(_ request: LibrarySearchRequest?) async {
-        guard !Task.isCancelled, request == searchRequest else { return }
+    private func search(_ key: SearchKey?) async {
+        guard !Task.isCancelled, key == searchKey else { return }
         response = nil
-        guard let request else { return }
+        guard let key else { return }
+        let request = key.request
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        // The global sheet can open before the editor's debounced save.
+        if let editor, editor.dirty || editor.saving || editor.editingTextID != nil {
+            guard !editor.hasActiveStroke, await editor.flush() else {
+                if !Task.isCancelled, key == searchKey {
+                    response = SearchResponse(key: key, hits: [], error: editor.error ?? "Pagina non ancora salvata. Riprova la ricerca.")
+                }
+                return
+            }
+        }
+        guard !Task.isCancelled, key == searchKey else { return }
+        guard library.refresh() else {
+            response = SearchResponse(key: key, hits: [], error: library.errorMessage ?? "Impossibile aggiornare la libreria.")
+            return
+        }
         var hits: [Hit] = []
         var failure: String?
         let books = request.folderID.map { library.notebooksInFolderTree($0) } ?? library.notebooks
@@ -131,7 +156,7 @@ struct GlobalSearchPanel: View {
             } catch is CancellationError { return }
             catch { failure = "Alcuni quaderni non sono leggibili: \(book.title). Puoi verificarli in Recupero quaderni." }
         }
-        guard !Task.isCancelled, request == searchRequest else { return }
-        response = SearchResponse(request: request, hits: hits, error: failure)
+        guard !Task.isCancelled, key == searchKey else { return }
+        response = SearchResponse(key: key, hits: hits, error: failure)
     }
 }

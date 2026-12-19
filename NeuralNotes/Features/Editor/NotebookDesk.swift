@@ -42,7 +42,7 @@ struct NotebookDesk: View {
                     select: { id in Task { await select(id) } },
                     close: { id in Task { await close(id) } },
                     open: { choosing = true },
-                    openSearchResult: { book, reference, query in Task { await openSearch(book, reference: reference, query: query) } }
+                    openSearchResult: { book, destination in Task { await openSearch(book, destination: destination) } }
                 )).id(active.id).disabled(switching)
             }
         }
@@ -114,10 +114,10 @@ struct NotebookDesk: View {
         } catch { active?.model.audio?.resumeAfterTabChange(); self.error = error.localizedDescription }
     }
 
-    private func openSearch(_ notebook: Notebook, reference: SourceReference, query: String) async {
+    private func openSearch(_ notebook: Notebook, destination: EditorSearchDestination) async {
         await open(notebook)
         guard selected == notebook.id, let target = tabs.first(where: { $0.id == notebook.id }) else { return }
-        target.model.enqueueGlobalSearch(reference: reference, query: query)
+        target.model.enqueueGlobalSearch(destination)
         // An unopened tab consumes the destination after its one normal open
         // task. An already-open tab can navigate immediately without a lease race.
         await target.model.consumeGlobalSearch()

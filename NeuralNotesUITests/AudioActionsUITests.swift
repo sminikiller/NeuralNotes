@@ -73,6 +73,79 @@ final class AudioActionsUITests: XCTestCase {
     }
 
     @MainActor
+    func testLibraryAndDocumentSearchShowAndPlayTheTranscriptPhraseTime() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let orientation = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = orientation }
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-audio-fixture"]
+        app.launch()
+
+        func capture(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        func findPhrase(prompt: String, resultID: String) -> XCUIElement {
+            let field = app.searchFields.matching(NSPredicate(format: "placeholderValue == %@", prompt)).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            field.typeText("esportare\n")
+            let result = app.buttons[resultID]
+            XCTAssertTrue(result.waitForExistence(timeout: 10))
+            XCTAssertTrue(result.isHittable)
+            XCTAssertTrue(result.label.localizedCaseInsensitiveContains("esportare"), result.label)
+            XCTAssertTrue(result.label.contains("Audio · 00:00:04"), result.label)
+            return result
+        }
+
+        XCTAssertTrue(app.buttons["newNotebookButton"].waitForExistence(timeout: 10))
+        let sidebarItem = app.buttons["newFolderButton"].firstMatch
+        if !sidebarItem.waitForExistence(timeout: 3) || !sidebarItem.isHittable {
+            let sidebar = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "ToggleSidebar", "Mostra barra laterale")).firstMatch
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+            sidebar.tap()
+        }
+        let search = app.buttons["libraryGlobalSearch"].firstMatch
+        if !search.waitForExistence(timeout: 3) || !search.isHittable { sidebarItem.swipeUp() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        let global = findPhrase(prompt: "Tutti i quaderni", resultID: "globalSearchHit-0")
+        XCTAssertTrue(global.label.contains("Audio UI test"), global.label)
+        capture("audio-global-search")
+        global.tap()
+
+        let focus = app.buttons["editorFocus"]
+        XCTAssertTrue(focus.waitForExistence(timeout: 10))
+        if !app.buttons["editorAudio"].exists { focus.tap() }
+        let audio = app.buttons["editorAudio"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 5))
+        audio.tap()
+        // Opening the result must already have started playback. Do not tap Play.
+        let stop = app.buttons["audioStopPlayback"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        let position = playbackSeconds(app.staticTexts["audioPlaybackClock"])
+        XCTAssertGreaterThanOrEqual(position, 4)
+        XCTAssertLessThan(position, 40)
+        capture("audio-global-playback")
+        stop.tap()
+        app.buttons["Chiudi"].firstMatch.tap()
+
+        for title in ["Azioni", "Documento", "Cerca nel documento"] {
+            let command = app.buttons[title].firstMatch
+            XCTAssertTrue(command.waitForExistence(timeout: 8))
+            command.tap()
+        }
+        _ = findPhrase(prompt: "Testo, OCR, PDF e trascrizioni", resultID: "documentSearchHit-0")
+        capture("audio-document-search")
+    }
+
+    @MainActor
     func testEditOpensOnlyTheTranscriptEditor() {
         let app = XCUIApplication(); openAudio(app)
         let edit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "transcriptEdit-")).firstMatch

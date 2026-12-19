@@ -33,7 +33,7 @@ struct LibraryView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("library.usesGrid") private var usesGrid = true
     @AppStorage("library.sort") private var persistedSort = LibrarySort.modified.rawValue
-    @State private var pendingSearch: (Notebook, SourceReference, String)?
+    @State private var pendingSearch: (Notebook, EditorSearchDestination)?
     @State private var pendingSpotlight: UUID?
     @State private var sheet: LibrarySheet?
     @State private var pendingDeletion: Notebook?
@@ -144,7 +144,7 @@ struct LibraryView: View {
             case .organization(let book): NotebookOrganizationPanel(library: model, notebook: book)
             case .help: QuickGuidePanel()
             case .search:
-                GlobalSearchPanel(library: model) { book, reference, query in pendingSearch = (book, reference, query) }
+                GlobalSearchPanel(library: model) { book, destination in pendingSearch = (book, destination) }
             case .about: AboutNeuralNotes()
             }
         }
@@ -254,6 +254,7 @@ struct LibraryView: View {
             }
             Section("Strumenti") {
                 Button { sheet = .search } label: { Label("Cerca negli appunti", systemImage: "magnifyingglass") }
+                    .accessibilityIdentifier("libraryGlobalSearch")
                 Button { importingNotebook = true } label: { Label("Importa PDF o quaderno", systemImage: "square.and.arrow.down") }
                     .disabled(model.importing)
                 if model.importing { ProgressView("Importazione del quaderno…") }
@@ -266,13 +267,13 @@ struct LibraryView: View {
     }
 
     private func finishSearch() {
-        guard let (book, reference, query) = pendingSearch else { return }; pendingSearch = nil
+        guard let (book, destination) = pendingSearch else { return }; pendingSearch = nil
         Task {
             do {
                 let editor = EditorViewModel(workspace: try model.workspace(book)); await editor.open()
                 guard editor.hasLease, editor.page != nil else { model.errorMessage = editor.error; _ = await editor.close(); return }
-                if let id = reference.pageID, let page = editor.pages.first(where: { $0.id == id }) { await editor.select(page); if editor.page?.id == id { editor.searchFocus = SearchFocusRequest(pageID: id, query: String(query.prefix(200))) } }
-                if let id = reference.audioSessionID, let session = editor.audio?.sessions.first(where: { $0.id == id }) { await editor.audio?.play(session, at: reference.seconds ?? 0) }
+                editor.enqueueGlobalSearch(destination)
+                await editor.consumeGlobalSearch()
                 resumeEditor = editor; resumeNotebook = book
             } catch { model.errorMessage = error.localizedDescription }
         }

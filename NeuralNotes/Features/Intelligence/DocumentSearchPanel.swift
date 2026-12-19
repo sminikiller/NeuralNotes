@@ -91,7 +91,7 @@ struct DocumentSearchPanel: View {
                         let hit = response.hits[index]
                         Button {
                             guard key == searchKey else { return }
-                            Task { await navigate(hit.reference, key: key) }
+                            Task { await navigate(hit, key: key) }
                         } label: {
                             VStack(alignment: .leading) {
                                 SearchResultText(text: hit.text, query: key.request.text)
@@ -121,7 +121,11 @@ struct DocumentSearchPanel: View {
         catch { self.error = error.localizedDescription }
         indexVersion += 1
         var batch: [(pageID: UUID, revision: Int, text: String)] = []
-        defer { indexing = nil }
+        var storedPages = 0
+        defer {
+            indexing = nil
+            if storedPages > 0 { indexVersion += 1 }
+        }
         do {
             let missing = try await model.workspace.pagesNeedingPDFText()
             for (number, page) in missing.enumerated() {
@@ -130,10 +134,9 @@ struct DocumentSearchPanel: View {
                 let text = try await DocumentServices.pdfText(page: page, workspace: model.workspace)
                 // A successful empty probe is remembered, while scans remain eligible for OCR.
                 batch.append((page.id, page.revision, text.trimmingCharacters(in: .whitespacesAndNewlines)))
-                if batch.count >= 50 { _ = try await model.workspace.storePDFText(batch); batch = [] }
+                if batch.count >= 50 { storedPages += try await model.workspace.storePDFText(batch); batch = [] }
             }
-            if !batch.isEmpty { _ = try await model.workspace.storePDFText(batch) }
-            if !missing.isEmpty { indexVersion += 1 }
+            if !batch.isEmpty { storedPages += try await model.workspace.storePDFText(batch) }
         } catch is CancellationError {
             // Completed batches persist; the next opening resumes the rest.
         } catch {
@@ -173,16 +176,18 @@ struct DocumentSearchPanel: View {
 
     private func location(_ source: SourceReference) -> String {
         if let id = source.pageID, let index = model.pages.firstIndex(where: { $0.id == id }) { return "Pagina \(index + 1)" }
-        if let seconds = source.seconds { return "Audio · \(Int(seconds) / 60):\(String(format: "%02d", Int(seconds) % 60))" }
+        if let seconds = source.seconds { return "Audio · \(TranscriptText.clock(seconds))" }
         return "Documento"
     }
 
-    private func navigate(_ source: SourceReference, key: SearchKey) async {
+    private func navigate(_ hit: IndexedChunk, key: SearchKey) async {
         guard key == searchKey else { return }
+        let destination = EditorSearchDestination(hit: hit, query: key.request.text)
+        let source = destination.reference
         if let id = source.pageID, let page = model.pages.first(where: { $0.id == id }) {
             await model.select(page)
             if model.page?.id == id, key.request == searchKey?.request, key.semantic == semantic {
-                model.searchFocus = SearchFocusRequest(pageID: id, query: String(key.request.text.prefix(200)))
+                model.searchFocus = destination.focus
                 dismiss()
             }
         }

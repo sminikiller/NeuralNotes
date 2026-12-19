@@ -22,6 +22,9 @@ final class CanvasHost: UIView {
     let lensBar = LensSelectionBar()
     private(set) var canvas: PKCanvasView
     private var lastSize = CGSize.zero
+    // A first layout fits the sheet after aligning the layers. Center search
+    // results only once the final scale and scroll limits are in place.
+    private(set) var searchViewportReady = false
     private(set) var fitsPageWidth = false
     private(set) var viewportAnimationActive = false
     private var viewportAnimationGeneration = 0
@@ -111,6 +114,7 @@ final class CanvasHost: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if lastSize != bounds.size { searchViewportReady = false }
         canvas.frame = bounds
         if writingViewport != nil { alignWritingViewport(); return }
         inputShield.frame = bounds
@@ -137,6 +141,10 @@ final class CanvasHost: UIView {
         alignSurface()
         if resized && refit { fitPage(animated: false) }
         else if resized { canvas.setContentOffset(preservedOffset, animated: false); alignSurface() }
+        if !searchViewportReady {
+            searchViewportReady = true
+            searchHighlight.update(self)
+        }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -261,6 +269,7 @@ final class CanvasHost: UIView {
     func resetPage() {
         fitsPageWidth = false
         lastSize = .zero
+        searchViewportReady = false
         canvas.setContentOffset(CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top), animated: false)
         setNeedsLayout()
     }

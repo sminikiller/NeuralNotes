@@ -26,11 +26,14 @@ public enum TranscriptText {
         return String(format: "%02d:%02d:%02d", value / 3600, (value / 60) % 60, value % 60)
     }
     public static func minutes(_ segments: [TranscriptSegment]) -> [TranscriptMinute] {
+        groupedMinutes(segments).map { group in
+            TranscriptMinute(start: group.start, text: group.phrases.map(\.text).joined(separator: " "))
+        }
+    }
+    static func groupedMinutes(_ segments: [TranscriptSegment]) -> [(start: Double, phrases: [TranscriptSegment])] {
         let sorted = segments.filter { $0.start.isFinite && $0.start >= 0 && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.sorted { $0.start < $1.start }
         let groups = Dictionary(grouping: sorted) { floor($0.start / 60.0) * 60.0 }
-        return groups.keys.sorted().map { key in
-            TranscriptMinute(start: key, text: (groups[key] ?? []).map(\.text).joined(separator: " "))
-        }
+        return groups.keys.sorted().map { ($0, groups[$0] ?? []) }
     }
     public static func corrected(_ segments: [TranscriptSegment], corrections: [TranscriptCorrection]) -> [TranscriptSegment] {
         let keys = Set(corrections.map(\.start))

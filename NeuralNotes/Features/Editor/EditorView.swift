@@ -39,7 +39,7 @@ struct EditorView: View {
     @State private var working = false
     @State private var confirmDelete = false
     @State private var jumpingToPage = false
-    @State private var pendingGlobalSearch: (Notebook, SourceReference, String)?
+    @State private var pendingGlobalSearch: (Notebook, EditorSearchDestination)?
     @State private var shareURL: URL?
     @State private var sharing = false
     @State private var media: EditorMedia?
@@ -198,9 +198,9 @@ struct EditorView: View {
     }
 
     private func finishGlobalSearch() {
-        guard let (book, reference, query) = pendingGlobalSearch else { return }
+        guard let (book, destination) = pendingGlobalSearch else { return }
         pendingGlobalSearch = nil
-        notebookSwitching?.openSearchResult(book, reference, query)
+        notebookSwitching?.openSearchResult(book, destination)
     }
 
     private var libraryButton: some View {
@@ -392,7 +392,7 @@ struct EditorView: View {
         case .audio:
             if let audio = model.audio { AudioPanel(audio: audio, model: model) }
         case .globalSearch:
-            GlobalSearchPanel(library: library) { book, reference, query in pendingGlobalSearch = (book, reference, query) }
+            GlobalSearchPanel(library: library, editor: model) { book, destination in pendingGlobalSearch = (book, destination) }
         case .search: DocumentSearchPanel(model: model)
         case .study: StudyPanel(model: model, notebook: notebook, library: library)
         case .studyKit: StudyKitPanel(model: model)

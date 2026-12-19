@@ -62,6 +62,96 @@ final class CloudAndIndexTests: XCTestCase {
         XCTAssertTrue(none.isEmpty)
     }
 
+    func testLibraryAudioSearchSeeksToFirstMatchingPhrasePerMinuteAfterReopening() async throws {
+        let (root, _, workspace, book) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        var page = PageSnapshot()
+        page.texts = [TextElement(text: "Velocità scritta")]
+        _ = try await workspace.addPage(page)
+        var session = AudioSession(title: "Cinematica")
+        session.transcript = [
+            .init(start: 52, duration: 1, text: "velocità media"),
+            .init(start: 2, duration: 1, text: "Unità ⚡️ e 🚆"),
+            .init(start: 45.25, duration: 2, text: "Velocità iniziale"),
+            .init(start: 65, duration: 1, text: "Ripasso"),
+            .init(start: 116.5, duration: 1, text: "velocità finale")
+        ]
+        try await workspace.saveSession(session)
+        let request = try XCTUnwrap(LibrarySearchRequest(" VELOCITA ", kind: .audio))
+        let first = try await request.matches(in: workspace, limit: 1)
+        XCTAssertEqual(first.map(\.reference), [SourceReference(documentID: book.documentID, audioSessionID: session.id, seconds: 45.25)])
+        let indexed = try await workspace.indexedChunks().filter { $0.kind == .audio }
+        XCTAssertEqual(indexed.compactMap(\.reference.seconds), [0, 60])
+        XCTAssertEqual(indexed.map(\.text), TranscriptText.minutes(session.readableTranscript).map(\.text))
+        let reopened = DocumentWorkspace(package: workspace.package, documentID: book.documentID, notebookID: book.id)
+        let hits = try await request.matches(in: reopened, limit: 20)
+        XCTAssertEqual(hits.compactMap(\.reference.seconds), [45.25, 116.5])
+        XCTAssertEqual(hits.map(\.text), indexed.map(\.text))
+        let emoji = try XCTUnwrap(LibrarySearchRequest(inDocument: "🚆"))
+        let symbols = try await emoji.matches(in: reopened, limit: 1)
+        XCTAssertEqual(symbols.first?.reference.seconds, 2)
+    }
+
+    func testAudioSearchJoinsAdjacentMinutesWithoutDuplicatingOrCrossingLessons() async throws {
+        let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await workspace.addPage()
+        var session = AudioSession(title: "Prima lezione")
+        session.transcript = [
+            .init(start: 12, duration: 1, text: "Attività"),
+            .init(start: 59.5, duration: 0.5, text: "Impulso"),
+            .init(start: 60, duration: 2, text: "elettrico del cuore")
+        ]
+        try await workspace.saveSession(session)
+        var other = AudioSession(title: "Seconda lezione")
+        other.transcript = [.init(start: 121, duration: 1, text: "umano")]
+        try await workspace.saveSession(other)
+        let crossing = try XCTUnwrap(LibrarySearchRequest(inDocument: "impulso elettrico"))
+        let hits = try await crossing.matches(in: workspace, limit: 20)
+        XCTAssertEqual(hits.compactMap(\.reference.seconds), [59.5])
+        XCTAssertEqual(hits.first?.text, "Attività Impulso elettrico del cuore")
+        let second = try XCTUnwrap(LibrarySearchRequest("del cuore"))
+        let isolated = try await second.matches(in: workspace, limit: 20)
+        XCTAssertEqual(isolated.compactMap(\.reference.seconds), [60])
+        let unrelated = try XCTUnwrap(LibrarySearchRequest("cuore umano"))
+        let none = try await unrelated.matches(in: workspace, limit: 20)
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    func testLibraryAudioSearchFollowsCorrectionsRetriedCheckpointsAndTrash() async throws {
+        let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await workspace.addPage()
+        var session = AudioSession(title: "Fisica")
+        session.state = "finished"
+        session.revision = 1
+        session.transcriptionChunks = [
+            .init(file: "audio/lezione.caf", window: .init(start: 30, duration: 30), language: "it-IT",
+                  segments: [.init(start: 45, duration: 2, text: "Errore")])
+        ]
+        try await workspace.saveSession(session)
+        let old = try XCTUnwrap(LibrarySearchRequest("errore"))
+        let initial = try await old.matches(in: workspace, limit: 20)
+        XCTAssertEqual(initial.first?.reference.seconds, 45)
+        session.revision = 2
+        session.transcriptCorrections = [.init(start: 0, text: "Massa corretta", coveredChunkCount: 1)]
+        session.transcriptionChunks?.append(
+            .init(file: "audio/lezione.caf", window: .init(start: 0, duration: 30), language: "it-IT",
+                  segments: [.init(start: 3.5, duration: 2, text: "Punto recuperato")]))
+        try await workspace.saveSession(session)
+        let stale = try await old.matches(in: workspace, limit: 20)
+        XCTAssertTrue(stale.isEmpty)
+        let corrected = try XCTUnwrap(LibrarySearchRequest("massa"))
+        let retried = try XCTUnwrap(LibrarySearchRequest("recuperato"))
+        let revised = try await corrected.matches(in: workspace, limit: 20)
+        let recovered = try await retried.matches(in: workspace, limit: 20)
+        XCTAssertEqual(revised.first?.reference.seconds, 45)
+        XCTAssertEqual(recovered.first?.reference.seconds, 3.5)
+        try await workspace.changeAudioSession(session.id, expectedRevision: 2, action: .trash)
+        let hidden = try await corrected.matches(in: workspace, limit: 20)
+        XCTAssertTrue(hidden.isEmpty)
+        try await workspace.changeAudioSession(session.id, expectedRevision: 3, action: .restore)
+        let restored = try await corrected.matches(in: workspace, limit: 20)
+        XCTAssertEqual(restored.first?.reference.seconds, 45)
+    }
+
     func testCancelledLibrarySearchStopsEvenWithAWarmIndex() async throws {
         let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         _ = try await workspace.addPage()
