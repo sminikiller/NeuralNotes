@@ -522,6 +522,58 @@ final class EditorIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testContinuousPageResetAndToolChangesKeepThirdSheetVisible() async throws {
+        try await withEditor { model in
+            defer { UserDefaults.standard.removeObject(forKey: "editor.navigation.\(model.workspace.documentID)") }
+            await model.addPage()
+            let second = try XCTUnwrap(model.page)
+            await model.addPage()
+            let third = try XCTUnwrap(model.page)
+            XCTAssertEqual(model.pageOrder[third.id], 2)
+            await model.select(second)
+            model.pageNavigation = .vertical
+            let original = model.canvas
+            let host = CanvasHost(canvas: original); host.model = model; model.pagePresenter = host
+            host.surface.package = model.workspace.package; host.surface.page = try XCTUnwrap(model.page)
+            let flow = ContinuousCanvasFlow(host: host, model: model); host.flow = flow
+            host.frame = CGRect(x: 0, y: 0, width: 1200, height: 900); host.setNeedsLayout(); host.layoutIfNeeded()
+            let center = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+            XCTAssertEqual(flow.page(at: center), second.id)
+            XCTAssertFalse(original.scrollsToTop)
+
+            await model.select(third)
+            XCTAssertFalse(host.canvas === original)
+            XCTAssertTrue(host.canvas === model.canvas)
+            XCTAssertFalse(host.canvas.scrollsToTop)
+            host.layoutIfNeeded()
+            let expected = try XCTUnwrap(flow.preferredOffset())
+            XCTAssertGreaterThan(host.canvas.contentInset.top, host.bounds.height)
+            // A tap can reach the canvas before layout refits the active sheet.
+            // The scroll view's top inset includes both preceding sheets.
+            host.resetPage()
+            XCTAssertEqual(host.canvas.contentOffset.y, expected.y, accuracy: 1)
+            XCTAssertEqual(flow.page(at: center), third.id)
+            host.layoutIfNeeded()
+            for zoomed in [false, true] {
+                if zoomed { host.togglePageZoom(animated: false) }
+                let offset = host.canvas.contentOffset, zoom = host.canvas.zoomScale
+                XCTAssertEqual(host.fitsPageWidth, zoomed)
+                for tool in [WorkspaceTool.marker, .eraser, .pen] {
+                    model.chooseTool(tool)
+                    host.synchronizePage(); host.layoutIfNeeded()
+                    XCTAssertEqual(model.tool.workspaceTool, tool)
+                    XCTAssertFalse(host.canvas.scrollsToTop)
+                    XCTAssertEqual(host.canvas.zoomScale, zoom, accuracy: 0.001)
+                    XCTAssertEqual(host.canvas.contentOffset.x, offset.x, accuracy: 1)
+                    XCTAssertEqual(host.canvas.contentOffset.y, offset.y, accuracy: 1)
+                    XCTAssertEqual(flow.page(at: center), third.id)
+                    XCTAssertEqual(model.page?.id, third.id)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testContinuousScrollRebasePreservesScreenPositionAndPageLocalInk() async throws {
         try await withEditor { model in
             let key = "editor.navigation.\(model.workspace.documentID)"

@@ -176,32 +176,17 @@ final class EditorQuickActionsUITests: XCTestCase {
             origin.withOffset(CGVector(dx: area.minX, dy: area.midY)).press(forDuration: 0.05,
                 thenDragTo: origin.withOffset(CGVector(dx: area.maxX, dy: area.midY)), withVelocity: .slow, thenHoldForDuration: 0)
         }
-        @MainActor func darkPixels(in area: CGRect) throws -> Int {
-            let screen = XCUIScreen.main.screenshot().image
-            let image = try XCTUnwrap(screen.cgImage)
-            // Screenshot UIImage.scale can differ between simulator captures;
-            // automation coordinates are always in the application's logical points.
-            let scale = CGFloat(image.width) / app.frame.width
-            let crop = try XCTUnwrap(image.cropping(to: CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale)))
-            var pixels = [UInt8](repeating: 255, count: crop.width * crop.height * 4)
-            try pixels.withUnsafeMutableBytes { bytes in
-                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: crop.width, height: crop.height, bitsPerComponent: 8,
-                    bytesPerRow: crop.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-                context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
-            }
-            return stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] < 100 && pixels[$0 + 1] < 100 && pixels[$0 + 2] < 100 }.count
-        }
         @MainActor func renderedPixels(in area: CGRect, ink: Bool, baseline: Int) async throws -> Int {
             let deadline = Date().addingTimeInterval(5)
-            var pixels = try darkPixels(in: area)
+            var pixels = try darkPixels(in: area, app: app)
             while Date() < deadline {
                 if ink ? pixels > baseline + 30 : pixels <= baseline + 10 { return pixels }
                 try await Task.sleep(for: .milliseconds(100))
-                pixels = try darkPixels(in: area)
+                pixels = try darkPixels(in: area, app: app)
             }
             return pixels
         }
-        let blank = try darkPixels(in: first)
+        let blank = try darkPixels(in: first, app: app)
         draw(in: first)
         let undo = app.buttons["quickUndo"], redo = app.buttons["quickRedo"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: undo)
@@ -218,7 +203,7 @@ final class EditorQuickActionsUITests: XCTestCase {
         await fulfillment(of: [branched], timeout: 5)
         let newInk = try await renderedPixels(in: second, ink: true, baseline: blank)
         XCTAssertGreaterThan(newInk, blank + 30)
-        XCTAssertLessThanOrEqual(try darkPixels(in: first), blank + 10, "The undone line must remain absent after a new native stroke")
+        XCTAssertLessThanOrEqual(try darkPixels(in: first, app: app), blank + 10, "The undone line must remain absent after a new native stroke")
         undo.tap()
         let redoReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: redo)
         await fulfillment(of: [redoReady], timeout: 5); redo.tap()
@@ -226,7 +211,27 @@ final class EditorQuickActionsUITests: XCTestCase {
         await fulfillment(of: [restored], timeout: 5)
         let restoredInk = try await renderedPixels(in: second, ink: true, baseline: blank)
         XCTAssertGreaterThan(restoredInk, blank + 30)
-        XCTAssertLessThanOrEqual(try darkPixels(in: first), blank + 10)
+        XCTAssertLessThanOrEqual(try darkPixels(in: first, app: app), blank + 10)
+    }
+
+    @MainActor private func darkPixels(in area: CGRect, app: XCUIApplication) throws -> Int {
+        let screen = XCUIScreen.main.screenshot().image
+        let image = try XCTUnwrap(screen.cgImage)
+        // Screenshot UIImage.scale can differ between simulator captures;
+        // automation coordinates are always in the application's logical points.
+        let frame = app.frame
+        // LandscapeLeft may still supply a clockwise-rotated portrait CGImage.
+        let rotated = frame.width > frame.height && image.width < image.height
+        let source = rotated ? CGRect(x: frame.height - area.maxY, y: area.minX, width: area.height, height: area.width) : area
+        let scale = CGFloat(image.width) / (rotated ? frame.height : frame.width)
+        let crop = try XCTUnwrap(image.cropping(to: source.applying(CGAffineTransform(scaleX: scale, y: scale))))
+        var pixels = [UInt8](repeating: 255, count: crop.width * crop.height * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: crop.width, height: crop.height, bitsPerComponent: 8,
+                bytesPerRow: crop.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        }
+        return stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] < 100 && pixels[$0 + 1] < 100 && pixels[$0 + 2] < 100 }.count
     }
 
     @MainActor func testAccountCanBeOpenedFromLibraryWithoutCreatingANotebook() {
@@ -631,6 +636,50 @@ final class EditorQuickActionsUITests: XCTestCase {
         app.buttons["focusTool-marker"].tap(); XCTAssertFalse(app.buttons["editorAddText"].exists)
         mini.tap(); XCTAssertFalse(app.buttons["focusTool-pen"].exists)
         app.buttons["editorFocus"].tap(); XCTAssertTrue(app.buttons["editorAddText"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testFocusToolChangesKeepThirdPageInVerticalScrolling() throws {
+        let device = XCUIDevice.shared, previous = device.orientation
+        device.orientation = .landscapeLeft; defer { device.orientation = previous }
+        let app = XCUIApplication(); openEditor(app)
+        for number in 2...3 { app.buttons["editorAddPage"].tap(); waitForPage(number, total: number, in: app) }
+        app.buttons["editorPageNavigation"].tap(); app.buttons["Scorrimento verticale"].tap()
+        let canvas = app.descendants(matching: .any)["pencilCanvas"].firstMatch
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        // Only page three contains a rectangle. Verify the visible paper while
+        // the page counter is hidden, before leaving focus can relayout it.
+        app.buttons["editorInsertMenu"].tap(); app.buttons["Rettangolo"].tap()
+        canvas.coordinate(withNormalizedOffset: .init(dx: 0.43, dy: 0.42)).press(forDuration: 0.05,
+            thenDragTo: canvas.coordinate(withNormalizedOffset: .init(dx: 0.57, dy: 0.58)))
+        app.buttons["tool-Penna"].tap()
+        waitForPage(3, total: 3, in: app)
+        let focus = app.buttons["editorFocus"]
+        focus.tap()
+        let mini = app.buttons["editorMiniToolbar"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 5)); mini.tap()
+        let pen = app.buttons["focusTool-pen"]
+        XCTAssertTrue(pen.waitForExistence(timeout: 5))
+        XCTAssertTrue(pen.isSelected)
+        let frame = canvas.frame
+        let area = frame.insetBy(dx: frame.width * 0.37, dy: frame.height * 0.32)
+        let rectangle = try darkPixels(in: area, app: app)
+        XCTAssertGreaterThan(rectangle, 100)
+        var previousTool = pen
+        for tool in ["marker", "eraser", "pen"] {
+            let button = app.buttons["focusTool-\(tool)"]
+            XCTAssertTrue(button.isHittable)
+            button.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.15)).tap()
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: button)], timeout: 5)
+            XCTAssertTrue(button.isSelected); XCTAssertFalse(previousTool.isSelected)
+            previousTool = button
+            XCTAssertFalse(app.buttons["editorPageCounter"].exists)
+            XCTAssertGreaterThan(try darkPixels(in: area, app: app), rectangle / 2, "Third page lost after selecting \(tool)")
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "focus-vertical-third-page-after-tool-changes"; shot.lifetime = .keepAlways; add(shot)
+        focus.tap()
+        waitForPage(3, total: 3, in: app)
     }
 
     @MainActor

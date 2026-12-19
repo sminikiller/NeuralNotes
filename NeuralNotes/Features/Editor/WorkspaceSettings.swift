@@ -62,6 +62,14 @@ extension EditorViewModel {
         let id = workspaces.selectedID
         workspaces.profiles.removeAll { $0.id == id }; selectWorkspace(workspaces.profiles[0].id)
     }
+    func isToolSelected(_ item: WorkspaceTool) -> Bool {
+        if let kind = item.draftingKind { return rulerActive && rulerGuide.kind == kind }
+        if item == .lasso { return tool == .lasso || (tool == .objects && selectFreehand) }
+        if item == .objects { return tool == .objects && !selectFreehand }
+        if item == .protractor { return protractorActive }
+        if let shape = item.shape { return tool == .shape && shapeKind == shape }
+        return tool.workspaceTool == item
+    }
     func chooseTool(_ item: WorkspaceTool) {
         if handwriting != nil { cancelHandwriting() }
         laserActive = false

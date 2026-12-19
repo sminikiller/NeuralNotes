@@ -9,6 +9,7 @@ final class ProtractorInkSession {
     private let pageID: UUID, guide: ProtractorGuide, mode: ProtractorGuide.Mode, measuring: Bool
     private let before: PKDrawing
     private let preview = CAShapeLayer()
+    private var markerPreview: LiveMarkerPreview?
     private var points: [StrokeSample] = []
     private var lastAngle = 0.0, sweep = 0.0
     init?(host: CanvasHost, model: EditorViewModel, start: StrokeSample) {
@@ -24,6 +25,10 @@ final class ProtractorInkSession {
         model.cancelGuidedInk(before)
         if !measuring { model.strokeBegan() }
         model.protractorDrawing = true; model.drawingShape = true; model.configureTool()
+        if model.tool == .marker && !measuring {
+            markerPreview = LiveMarkerPreview(host: host, page: page, baseline: before,
+                color: PaperInk.color(model.ink), opacity: model.writingOptions.effectiveMarkerOpacity)
+        }
         preview.fillColor = nil; preview.lineCap = .round; preview.lineJoin = .round
         lastAngle = guide.angle(at: start) ?? 0
         move([CGPoint(x: start.x, y: start.y)])
@@ -47,6 +52,10 @@ final class ProtractorInkSession {
             lastAngle = angle
         }
         host.protractorGuide?.update()
+        if let markerPreview {
+            markerPreview.replaceLine(points, width: model.markerWidth)
+            return
+        }
         let path = UIBezierPath()
         for (index, point) in points.enumerated() {
             let at = host.surface.convert(CGPoint(x: point.x, y: point.y), to: host)
@@ -55,11 +64,11 @@ final class ProtractorInkSession {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         preview.path = path.cgPath
         preview.strokeColor = measuring ? UIColor.systemOrange.cgColor : PaperInk.color(model.ink).cgColor
-        preview.lineWidth = CGFloat(measuring ? 2 : model.tool == .marker ? model.markerWidth : model.thickness) * host.canvas.zoomScale
-        preview.opacity = model.tool == .marker && !measuring ? Float(model.writingOptions.effectiveMarkerOpacity) : 1
+        preview.lineWidth = CGFloat(measuring ? 2 : model.thickness) * host.canvas.zoomScale
         preview.removeFromSuperlayer(); host.layer.addSublayer(preview); CATransaction.commit()
     }
     func finish(cancelled: Bool) {
+        markerPreview?.removeFromSuperview(); markerPreview = nil
         preview.removeFromSuperlayer()
         guard let model else { return }
         defer { model.protractorDrawing = false; model.drawingShape = false; model.configureTool(); host?.protractorGuide?.update() }

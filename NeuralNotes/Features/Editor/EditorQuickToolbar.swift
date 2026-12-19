@@ -105,7 +105,7 @@ struct EditorQuickToolbar: View {
         Array(model.currentWorkspace.displayedColors(for: model.tool.workspaceTool).prefix(3))
     }
     private func toolButton(_ item: WorkspaceTool) -> some View {
-        let selected = isSelected(item)
+        let selected = model.isToolSelected(item)
         return Button { model.chooseTool(item) } label: { Image(systemName: item.icon).frame(width: 44, height: 44) }
             .background(selected ? Brand.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 14))
             .foregroundStyle(selected ? Brand.accent : .primary)
@@ -118,14 +118,6 @@ struct EditorQuickToolbar: View {
             .popover(isPresented: Binding(get: { optionsTool == item }, set: { if !$0 { optionsTool = nil } }), arrowEdge: popoverEdge) {
                 ToolOptionsPopover(model: model, tool: item)
             }
-    }
-    private func isSelected(_ item: WorkspaceTool) -> Bool {
-        if let kind = item.draftingKind { return model.rulerActive && model.rulerGuide.kind == kind }
-        if item == .lasso { return model.tool == .lasso || (model.tool == .objects && model.selectFreehand) }
-        if item == .objects { return model.tool == .objects && !model.selectFreehand }
-        if item == .protractor { return model.protractorActive }
-        if let shape = item.shape { return model.tool == .shape && model.shapeKind == shape }
-        return model.tool.workspaceTool == item
     }
     private func colorButton(_ color: InkColor) -> some View {
         Button { model.chooseInk(color.color) } label: {

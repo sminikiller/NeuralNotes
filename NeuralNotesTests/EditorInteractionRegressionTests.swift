@@ -707,6 +707,150 @@ final class EditorInteractionRegressionTests: XCTestCase {
             host.surface.hiddenObjectID = nil; XCTAssertGreaterThan(try redPixels(), 100)
         }
     }
+    // Sample the complete on-screen stack. Inspecting LiveMarkerPreview alone
+    // cannot catch an extra opaque shape drawn in front of it by the assistant.
+    @MainActor private func markerPixels(_ host: CanvasHost, in area: CGRect) throws -> (dark: Int, yellow: Double) {
+        let rect = host.surface.convert(area, to: host).integral
+        XCTAssertTrue(host.bounds.contains(rect))
+        let width = Int(rect.width), height = Int(rect.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        return try bytes.withUnsafeMutableBytes { raw in
+            let context = try XCTUnwrap(CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.translateBy(x: -rect.minX, y: -rect.minY)
+            host.layer.render(in: context)
+            let pixels = raw.bindMemory(to: UInt8.self)
+            var dark = 0, yellow = 0
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                if pixels[i + 3] > 240 && pixels[i] < 55 && pixels[i + 1] < 55 && pixels[i + 2] < 55 { dark += 1 }
+                yellow += Int(min(pixels[i], pixels[i + 1])) - Int(pixels[i + 2])
+            }
+            return (dark, Double(yellow) / Double(width * height))
+        }
+    }
+
+    @MainActor func testHeldMarkerStaysBehindPDFTextAndInkWhileResizingAndClearsOnCancelAndLift() async throws {
+        try await fixture { model, host in
+            let assistant = try XCTUnwrap(host.drawingAssistant)
+            var page = try XCTUnwrap(model.page)
+            let path = "attachments/marker-hold.pdf", url = try await model.workspace.url(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let sheet = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+            try UIGraphicsPDFRenderer(bounds: sheet).writePDF(to: url) { output in
+                output.beginPage()
+                ("Energia" as NSString).draw(at: CGPoint(x: 120, y: 184),
+                    withAttributes: [.font: UIFont.boldSystemFont(ofSize: 26), .foregroundColor: UIColor.black])
+            }
+            page.pdfFile = path; page.pdfIndex = 0; model.page = page
+            host.surface.package = model.workspace.package
+            await PDFRasterCache.shared.preparePreview(page: page, package: model.workspace.package)
+            let controls = [240, 260, 280].enumerated().map { index, x in
+                PKStrokePoint(location: CGPoint(x: CGFloat(x), y: 200), timeOffset: Double(index) * 0.1,
+                    size: CGSize(width: 8, height: 8), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+            let pen = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: controls, creationDate: Date()))
+            let original = PKDrawing(strokes: [pen])
+            model.installNativeInk(original)
+            model.chooseTool(.marker)
+            model.editWriting { $0.markerMode = .freehand; $0.markerSnapWords = false; $0.markerWidth = 48; $0.markerOpacity = 0.85 }
+            model.editShapePreferences { $0.mode = .hold }
+            model.ink = InkColor(1, 1, 0).color
+            host.synchronizePage(); host.layoutIfNeeded()
+            host.canvas.zoomScale = 1.5; host.canvas.contentOffset = CGPoint(x: 30, y: 55); host.alignSurface()
+            await PDFRasterCache.shared.waitUntilIdle()
+            host.paperDetail.displayPaperIfNeeded()
+            model.history.clear()
+            let text = CGRect(x: 116, y: 182, width: 110, height: 36)
+            let handwriting = CGRect(x: 244, y: 192, width: 32, height: 16)
+            let paper = CGRect(x: 297, y: 194, width: 10, height: 12)
+            let tail = CGRect(x: 398, y: 194, width: 16, height: 12)
+            let samples = (0...50).map { CGPoint(x: 100 + CGFloat($0) * 5, y: 200 + sin(CGFloat($0))) }
+            for cancel in [true, false] {
+                assistant.begin(at: samples[0]); assistant.move(samples: Array(samples.dropFirst()))
+                let preview = try XCTUnwrap(host.subviews.compactMap { $0 as? LiveMarkerPreview }.first)
+                preview.layer.displayIfNeeded()
+                let glyphs = try markerPixels(host, in: text).dark
+                let written = try markerPixels(host, in: handwriting).dark
+                let tint = try markerPixels(host, in: paper).yellow
+                XCTAssertGreaterThan(glyphs, 100)
+                XCTAssertGreaterThan(written, 30)
+                XCTAssertGreaterThan(tint, 100)
+                assistant.recognizeHold()
+                XCTAssertEqual(model.pendingHeldShape?.kind, .line)
+                for x in [350, 440, 315, 440] {
+                    // Vertical movement must not tilt the line away from the words.
+                    assistant.move(samples: [CGPoint(x: CGFloat(x), y: 250)])
+                    preview.layer.displayIfNeeded()
+                    XCTAssertEqual(host.subviews.filter { $0 is LiveMarkerPreview }.count, 1)
+                    XCTAssertTrue(preview.superview === host)
+                    XCTAssertEqual(model.canvas.layer.opacity, 1)
+                    XCTAssertGreaterThanOrEqual(try markerPixels(host, in: text).dark, glyphs * 9 / 10)
+                    XCTAssertGreaterThanOrEqual(try markerPixels(host, in: handwriting).dark, written * 9 / 10)
+                    XCTAssertEqual(try markerPixels(host, in: paper).yellow, tint, accuracy: 3)
+                    let endTint = try markerPixels(host, in: tail).yellow
+                    if x == 440 { XCTAssertEqual(endTint, tint, accuracy: 3) }
+                    else { XCTAssertEqual(endTint, 0, accuracy: 3) }
+                }
+                assistant.end(cancelled: cancel)
+                XCTAssertNil(model.pendingHeldShape)
+                XCTAssertFalse(model.hasActiveStroke)
+                XCTAssertFalse(host.subviews.contains { $0 is LiveMarkerPreview })
+                XCTAssertEqual(model.canvas.layer.opacity, 1)
+                if cancel {
+                    XCTAssertTrue(NativeInkComparison.equal(original, model.canvas.drawing))
+                    XCTAssertFalse(model.canUndo)
+                    XCTAssertEqual(try markerPixels(host, in: paper).yellow, 0, accuracy: 3)
+                    XCTAssertEqual(try markerPixels(host, in: tail).yellow, 0, accuracy: 3)
+                } else {
+                    XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+                    let marker = try XCTUnwrap(model.canvas.drawing.strokes.last)
+                    XCTAssertEqual(marker.ink.inkType, .marker)
+                    XCTAssertEqual(try XCTUnwrap(marker.path.last).location.x, 440, accuracy: 3)
+                    host.markerReadability.layer.displayIfNeeded()
+                    XCTAssertGreaterThan(try markerPixels(host, in: text).dark, 100)
+                    XCTAssertGreaterThan(try markerPixels(host, in: handwriting).dark, 30)
+                    XCTAssertGreaterThan(try markerPixels(host, in: tail).yellow, 100)
+                }
+            }
+            // First undo restores the raw gesture. The second removes only the marker.
+            await model.performUndo()
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+            let raw = try XCTUnwrap(model.canvas.drawing.strokes.last)
+            XCTAssertEqual(try XCTUnwrap(raw.path.last).location.x, 350, accuracy: 1)
+            await model.performUndo()
+            XCTAssertEqual(model.canvas.drawing.strokes.map(\.ink.inkType), [.pen])
+            XCTAssertFalse(model.canUndo)
+            XCTAssertFalse(host.subviews.contains { $0 is LiveMarkerPreview })
+        }
+    }
+    @MainActor func testRulerMarkerKeepsTypedTextReadableUntilCancelledOrReleased() async throws {
+        try await fixture { model, host in
+            var word = TextElement(text: "Energia")
+            word.x = 130; word.y = 184
+            model.page?.paper = .plain; model.page?.texts = [word]
+            model.chooseTool(.marker); model.chooseTool(.ruler)
+            model.rulerGuide = RulerGuide(x: 300, y: 222)
+            model.editWriting { $0.markerWidth = 56; $0.markerOpacity = 0.9 }
+            model.ink = InkColor(1, 1, 0).color
+            host.synchronizePage(); host.layoutIfNeeded()
+            let assistant = try XCTUnwrap(host.drawingAssistant)
+            for cancel in [true, false] {
+                assistant.begin(at: CGPoint(x: 100, y: 200))
+                assistant.move(samples: [CGPoint(x: 230, y: 240), CGPoint(x: 350, y: 190)])
+                let preview = try XCTUnwrap(host.subviews.compactMap { $0 as? LiveMarkerPreview }.first)
+                preview.layer.displayIfNeeded()
+                XCTAssertGreaterThan(try markerPixels(host, in: CGRect(x: 120, y: 180, width: 120, height: 45)).dark, 50)
+                XCTAssertGreaterThan(try markerPixels(host, in: CGRect(x: 280, y: 195, width: 18, height: 10)).yellow, 100)
+                assistant.end(cancelled: cancel)
+                XCTAssertNil(preview.superview)
+                XCTAssertEqual(model.canvas.drawing.strokes.count, cancel ? 0 : 1)
+            }
+            await model.performUndo()
+            XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
+        }
+    }
+
     @MainActor func testLiveMarkerKeepsAnObjectBroughtInFrontVisibleBeforeLift() async throws {
         try await fixture { model, host in
             model.chooseTool(.marker); model.editWriting { $0.markerSnapWords = false }; model.editShapePreferences { $0.mode = .off }

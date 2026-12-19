@@ -18,7 +18,8 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
     private var before = PKDrawing()
     private var heldAxis: (start: StrokeSample, vector: CGVector, length: CGFloat, touch: CGPoint)?
     private var held = false
-    var hasRecognizedPreview: Bool { held }
+    private(set) var hidesNativeStroke = false
+    private var guidedMarker: LiveMarkerPreview?
     var zoomWritingInput = false
     private(set) var lastCompletedPoint: CGPoint?
     var customGestureFinished: (() -> Void)?
@@ -232,13 +233,24 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
                 heldAxis = (start, CGVector(dx: dx / length, dy: dy / length), CGFloat(length), CGPoint(x: last.x, y: last.y))
             }
         }
+        // The freehand marker has its own live composition and never drew a
+        // raw PencilKit stroke. Hiding the canvas here would remove text and
+        // place a second, normally blended line over the live marker.
+        if model.tool == .marker, wordSession != nil {
+            drawPreview(kind)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return
+        }
+        hidesNativeStroke = true
         if page.layers != nil {
             host.layeredScene.showRecognitionBaseline(before)
         } else {
             if before.strokes.contains(where: { $0.ink.inkType == .marker }) {
                 // Multiply-blended marker needs its underlying paper in the same bitmap.
                 previousInk.image = DocumentServices.image(page: page, drawing: before, workspace: model.workspace, maxDimension: 1600, pdfMode: .preview)
-                previousInk.frame = host.surface.frame; host.addSubview(previousInk)
+                previousInk.frame = host.surface.frame
+                if model.tool == .marker { host.insertSubview(previousInk, aboveSubview: host.canvas) }
+                else { host.addSubview(previousInk) }
             } else if !before.strokes.isEmpty {
                 let visible = host.surface.convert(host.bounds, from: host).intersection(host.surface.bounds)
                 let region = before.bounds.intersection(visible)
@@ -280,6 +292,24 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
     }
     private func drawPreview(_ kind: ShapeKind) {
         guard let host, let model else { return }
+        if model.tool == .marker, let page = model.page {
+            let path: [StrokeSample]
+            if held, let shape = model.pendingShapeRecognition?.shape {
+                path = ShapeGeometry.polylines(ShapeGeometry.path(for: shape), steps: 64).first ?? []
+            } else { path = points }
+            if let wordSession {
+                wordSession.showHeldLine(path)
+            } else {
+                // A ruler (or an off-guide stroke with the protractor open)
+                // uses the same under-text blend instead of a front layer.
+                if guidedMarker == nil {
+                    guidedMarker = LiveMarkerPreview(host: host, page: page, baseline: before,
+                        color: PaperInk.color(model.ink), opacity: model.writingOptions.effectiveMarkerOpacity)
+                }
+                guidedMarker?.replaceLine(path, width: model.markerWidth)
+            }
+            return
+        }
         let samples = model.tool == .shape ? [points.first, points.last].compactMap { $0 } : points
         let path: UIBezierPath
         if guiding {
@@ -307,17 +337,21 @@ final class CanvasDrawingAssistant: NSObject, UIGestureRecognizerDelegate {
         transform.tx = host.surface.frame.minX; transform.ty = host.surface.frame.minY
         converted.apply(transform)
         preview.path = converted.cgPath; preview.strokeColor = PaperInk.color(model.ink).cgColor
-        preview.lineWidth = CGFloat(model.tool == .marker ? model.markerWidth : model.thickness) * host.canvas.zoomScale
-        preview.opacity = model.tool == .marker ? Float(model.writingOptions.effectiveMarkerOpacity) : 1
+        preview.lineWidth = CGFloat(model.thickness) * host.canvas.zoomScale
         if preview.superlayer == nil { host.layer.addSublayer(preview) }
     }
     func finishPreview() {
         cleanupTask?.cancel(); cleanupTask = nil
         heldAxis = nil
-        guard held || preview.superlayer != nil || previousInk.superview != nil else { return }
-        if held && model?.page?.layers != nil { host?.layeredScene.showRecognitionBaseline(nil) }
-        host?.canvas.layer.opacity = 1; previousInk.removeFromSuperview(); previousInk.image = nil
-        preview.removeFromSuperlayer(); preview.path = nil; held = false
+        guidedMarker?.removeFromSuperview(); guidedMarker = nil
+        if hidesNativeStroke {
+            hidesNativeStroke = false
+            if model?.page?.layers != nil { host?.layeredScene.showRecognitionBaseline(nil) }
+            host?.canvas.layer.opacity = 1
+            previousInk.removeFromSuperview(); previousInk.image = nil
+        }
+        if preview.superlayer != nil { preview.removeFromSuperlayer(); preview.path = nil }
+        held = false
     }
     func detach() {
         cancel(); monitor.isEnabled = false

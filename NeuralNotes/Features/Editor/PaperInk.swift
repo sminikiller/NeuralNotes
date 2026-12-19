@@ -10,6 +10,9 @@ enum PaperInk {
 
     static func configure(_ canvas: PKCanvasView) {
         canvas.overrideUserInterfaceStyle = .light
+        // In continuous mode the top inset includes every preceding sheet.
+        // A system top-edge tap must not move this canvas away from its owner.
+        canvas.scrollsToTop = false
     }
 
     static func configureNavigation(_ canvas: PKCanvasView, fingerDrawing: Bool) {

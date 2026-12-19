@@ -7,7 +7,13 @@ struct FocusToolButton: View {
     let item: WorkspaceTool
     @State private var options = false
     var body: some View {
-        Button { model.chooseTool(item) } label: { Image(systemName: item.icon).frame(width: 44, height: 44) }
+        let selected = model.isToolSelected(item)
+        Button { model.chooseTool(item) } label: {
+            Image(systemName: item.icon).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+            .background(selected ? Brand.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(selected ? Brand.accent : .primary)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityLabel(item.title).accessibilityIdentifier("focusTool-\(item.rawValue)")
             .highPriorityGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
                 model.openToolOptions(item)

@@ -51,6 +51,10 @@ final class LiveMarkerPreview: UIView {
         invalidate(damage, empty: boxes.isEmpty)
     }
 
+    func replaceLine(_ samples: [StrokeSample], width: Double) {
+        append(samples.map { CGPoint(x: $0.x, y: $0.y) }, width: CGFloat(width), replacing: true)
+    }
+
     // Coalesced touches can outnumber display frames. Only grow the centerline
     // here and compute its stroked outline when UIKit actually draws it.
     func append(_ samples: [CGPoint], width: CGFloat, replacing: Bool) {

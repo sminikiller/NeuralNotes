@@ -69,6 +69,13 @@ final class MarkerWordSession {
         } else { preview.update(rectangles: []) }
     }
 
+    /// Replace the live footprint in page space. Keep the original trace for
+    /// the first undo and reuse the same paper, PDF and ink composition.
+    func showHeldLine(_ line: [StrokeSample]) {
+        guard !wordMode, line.count >= 2 else { return }
+        preview.replaceLine(line, width: width)
+    }
+
     func finish(cancelled: Bool) {
         defer {
             // The final surface and preview removal share the same frame.

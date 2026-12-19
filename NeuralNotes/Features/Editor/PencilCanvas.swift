@@ -241,7 +241,7 @@ final class CanvasHost: UIView {
             return
         }
         if !layeredScene.isHidden { layeredScene.reset() }
-        guard drawingAssistant?.hasRecognizedPreview != true,
+        guard drawingAssistant?.hidesNativeStroke != true,
               !(model?.audio?.replayInk == true && model?.audio?.playingSessionID != nil) else {
             emptyInkCover.resetForPageChange(); return
         }
@@ -270,7 +270,9 @@ final class CanvasHost: UIView {
         fitsPageWidth = false
         lastSize = .zero
         searchViewportReady = false
-        canvas.setContentOffset(CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top), animated: false)
+        // Fit and reset must target the same sheet even for the frame
+        // before layout. The scroll view's top is the start of the book.
+        canvas.setContentOffset(pageStartOffset, animated: false)
         setNeedsLayout()
     }
 
@@ -282,13 +284,16 @@ final class CanvasHost: UIView {
         }
     }
 
+    private var pageStartOffset: CGPoint {
+        flow?.preferredOffset() ?? CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
+    }
+
     func fitPage(animated: Bool) {
         let changes = {
             self.fitsPageWidth = false
             self.canvas.setZoomScale(self.canvas.minimumZoomScale, animated: false)
             self.alignSurface()
-            let offset = self.flow?.preferredOffset() ?? CGPoint(x: -self.canvas.contentInset.left, y: -self.canvas.contentInset.top)
-            self.canvas.setContentOffset(offset, animated: false)
+            self.canvas.setContentOffset(self.pageStartOffset, animated: false)
             self.alignSurface()
         }
         animateViewport(animated: animated, changes: changes)
