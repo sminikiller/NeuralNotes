@@ -190,7 +190,9 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         if gesture is UIPanGestureRecognizer {
             if model.selectionPageDragMode { return false }
             if model.tool == .lens { return true }
-            return model.tool == .objects && (model.selectRectangle || model.selectFreehand || hit(gesture.location(in: host.surface)) != nil)
+            // Let the canvas pan normally when there is no editable owner.
+            return model.tool == .objects && model.canEditActiveLayer &&
+                (model.selectRectangle || model.selectFreehand || hit(gesture.location(in: host.surface)) != nil)
         }
         if model.pageNavigation == .vertical, host.flow?.page(at: gesture.location(in: host)) != model.page?.id { return true }
         return model.tool == .objects || model.tool == .audioLink || model.tool == .text || model.tool == .lens
@@ -396,11 +398,23 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
     }
 
     func selectDocumentArea(_ selection: UIBezierPath, polygonPoints: [CGPoint]) {
-        guard let model else { return }
+        guard let model, let page = model.page else { return }
+        defer { marquee.path = nil; before = nil; originalDrawing = nil; refresh() }
+        // The base drawing remains installed even when every layer is protected.
+        // Clear any earlier selection before considering additive lasso input.
+        guard model.canEditActiveLayer else { model.selectedObjectID = nil; return }
         let box = selection.bounds
         let ids = allIDs.filter { id in
+            if let local = rectangularFrame(id, in: page) {
+                let frame = local.box.applying(local.transform)
+                guard frame.intersects(box) else { return false }
+                if model.selectFreehand { return selection.contains(CGPoint(x: frame.midX, y: frame.midY)) }
+                // Test both rectangles' axes. The page axes alone include the
+                // empty corners around rotated photos and text.
+                return local.transform.isIdentity || local.box.intersects(box.applying(local.transform.inverted()))
+            }
             guard let frame = objectRect(id), frame.intersects(box) else { return false }
-            if let page = model.page, let edge = page.connectors?.first(where: { $0.id == id }) {
+            if let edge = page.connectors?.first(where: { $0.id == id }) {
                 let objects = DiagramObjects.make(page)
                 let polygon = polygonPoints.map { StrokeSample(x: $0.x, y: $0.y) }
                 if ConnectorGeometry.intersects(edge, objects: objects, selection: polygon) { return true }
@@ -408,10 +422,10 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
                     return !model.selectFreehand || selection.contains(CGPoint(x: label.box.midX, y: label.box.midY))
                 }; return false
             }
-            if let shape = model.page?.shapes?.first(where: { $0.id == id }) {
+            if let shape = page.shapes?.first(where: { $0.id == id }) {
                 return ShapeGeometry.intersects(shape, selection: polygonPoints.map { .init(x: $0.x, y: $0.y) })
             }
-            return !model.selectFreehand || selection.contains(CGPoint(x: frame.midX, y: frame.midY))
+            return false
         }
         model.selectedIDs = model.multiSelection ? model.selectedIDs.union(ids) : Set(ids)
         let native = model.canvas.drawing.strokes
@@ -423,7 +437,6 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         let previous = model.selectionIncludesInk ? (model.selectedStrokeIndices ?? Set(model.canvas.drawing.strokes.indices)) : []
         model.selectedStrokeIndices = model.multiSelection ? previous.union(strokes) : strokes
         model.selectionIncludesInk = !(model.selectedStrokeIndices?.isEmpty ?? true)
-        marquee.path = nil; before = nil; originalDrawing = nil; refresh()
     }
 
     private func moveObjects(_ gesture: UIPanGestureRecognizer, point: CGPoint, page: PageSnapshot, host: CanvasHost, model: EditorViewModel) {
@@ -615,7 +628,7 @@ final class CanvasInteraction: NSObject, UIGestureRecognizerDelegate {
         return visualOrder.filter { !locked.contains($0) && (eligible?.contains($0) ?? true) }
     }
     func hit(_ point: CGPoint) -> UUID? {
-        guard let host, let model else { return nil }
+        guard let host, let model, model.canEditActiveLayer else { return nil }
         let margin = 14 / max(host.canvas.zoomScale, 0.1)
         if !model.selectionIncludesInk, model.selectedIDs.count == 1, let id = model.selectedObjectID,
            let rect = objectRect(id), CGRect(x: rect.maxX - margin, y: rect.maxY - margin, width: margin * 2, height: margin * 2).contains(point) { return id }

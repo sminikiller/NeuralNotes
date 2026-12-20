@@ -33,19 +33,30 @@ struct FocusSelectionActions: View {
     var body: some View {
         Menu {
             Button("Seleziona tutto", systemImage: "checkmark.square") { model.selectAll() }
-            if !model.selectedShapes.isEmpty {
-                Button("Stile forme", systemImage: "slider.horizontal.3") { model.editSelection() }
-            }
-            if model.selectionIncludesInk { HandwritingMenu(model: model) }
             Section {
-                Button("Taglia", systemImage: "scissors") { model.cutSelection() }
-                Button("Copia o sposta in un’altra pagina", systemImage: "doc.badge.arrow.up") { transfer = true }
-                Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") { model.selectionPageDragMode.toggle() }
-                Button("Copia come immagine", systemImage: "photo.on.rectangle") { model.copySelectionImage() }
-                Button("Condividi immagine", systemImage: "square.and.arrow.up") { model.selectionImageShareRequest += 1 }
-            }.disabled(!hasSelection)
-        } label: { Image(systemName: "selection.pin.in.out").frame(width: 44, height: 44) }
+                SelectionClipboardButtons(model: model, hasSelection: hasSelection)
+                if hasSelection { SelectionEditButtons(model: model, includesCut: false) }
+            }
+            if hasSelection {
+                Section {
+                    SelectionTransferButton { transfer = true }
+                    if model.pages.count > 1 {
+                        Button("Trascina sulle miniature", systemImage: "rectangle.grid.1x2") { model.selectionPageDragMode.toggle() }
+                            .accessibilityIdentifier("selectionPageDrag")
+                    }
+                }
+                if !model.selectedShapes.isEmpty || model.selectedConnector != nil {
+                    Button("Stile", systemImage: "slider.horizontal.3") { model.editSelection() }
+                }
+                if model.selectionIncludesInk { HandwritingMenu(model: model) }
+                Section {
+                    Button("Copia come immagine", systemImage: "photo.on.rectangle") { model.copySelectionImage() }
+                    Button("Condividi immagine", systemImage: "square.and.arrow.up") { model.selectionImageShareRequest += 1 }
+                }
+            }
+        } label: { Image(systemName: "selection.pin.in.out").frame(width: 44, height: 44).contentShape(Rectangle()) }
             .accessibilityLabel("Azioni sulla selezione").accessibilityIdentifier("focusSelectionActions")
+            .accessibilityValue(Text(hasSelection ? "Selezione attiva" : "Nessuna selezione"))
             .sheet(isPresented: $transfer) { SelectionDestinationPanel(model: model) }
     }
 }

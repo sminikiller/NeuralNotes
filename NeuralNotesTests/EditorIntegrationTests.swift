@@ -29,6 +29,116 @@ final class EditorIntegrationTests: XCTestCase {
             XCTAssertEqual(model.page?.texts.map(\.id), [first.id])
         }
     }
+
+    @MainActor
+    private func installTimedStrokePair(in model: EditorViewModel) async throws -> (first: StrokeAnchor, second: StrokeAnchor) {
+        var session = AudioSession(title: "Lezione")
+        var segment = AudioTimelineSegment(file: "audio/clipboard.caf", start: 0, hostStart: 0)
+        segment.duration = 20; session.segments = [segment]
+        let file = try await model.workspace.url(segment.file)
+        try Data([1]).write(to: file)
+        try await model.workspace.saveSession(session)
+
+        // Same native timestamp, different positions and different points in the recording.
+        let ink = inkStroke([CGPoint(x: 30, y: 30), CGPoint(x: 180, y: 30)])
+        let path = PKStrokePath(controlPoints: Array(ink.path), creationDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let first = PKStroke(ink: ink.ink, path: path)
+        let second = PKStroke(ink: ink.ink, path: path, transform: CGAffineTransform(translationX: 0, y: 60))
+        model.installNativeInk(PKDrawing(strokes: [first, second]))
+        let keys = EditorInkSignatures.make(model.canvas.drawing)
+        let firstAnchor = StrokeAnchor(signature: keys[0], audioSessionID: session.id, seconds: 3)
+        let secondAnchor = StrokeAnchor(signature: keys[1], audioSessionID: session.id, seconds: 12)
+        model.mutatePage("Audio") { $0.anchors = [firstAnchor, secondAnchor] }
+        model.chooseTool(.objects); model.selectionIncludesInk = true
+        return (firstAnchor, secondAnchor)
+    }
+
+    @MainActor
+    func testCutTimedStrokeRebasesSameDateSurvivorAndRepeatedPastesUndoIndependently() async throws {
+        try await withEditor { model in
+            let (cut, kept) = try await installTimedStrokePair(in: model)
+            XCTAssertNil(model.page?.layers)
+            model.selectedStrokeIndices = [0]
+            model.cutSelection()
+
+            let remaining = try XCTUnwrap(model.page?.anchors)
+            XCTAssertEqual(remaining.map(\.id), [kept.id])
+            XCTAssertEqual(remaining.first?.seconds, kept.seconds)
+            XCTAssertEqual(remaining.first?.audioSessionID, kept.audioSessionID)
+            XCTAssertEqual(EditorInkSignatures.make(model.canvas.drawing), remaining.map(\.signature))
+            let survivor = try XCTUnwrap(model.canvas.drawing.strokes.first)
+            XCTAssertEqual(survivor.path[0].location.applying(survivor.transform).y, 90, accuracy: 0.1)
+
+            var ids: Set<UUID> = [cut.id, kept.id]
+            var expected = remaining
+            for count in 2...3 {
+                await model.pasteSelection()
+                let page = try XCTUnwrap(model.page), keys = EditorInkSignatures.make(model.canvas.drawing)
+                XCTAssertEqual(keys.count, count); XCTAssertEqual(Set(keys).count, count)
+                let added = try XCTUnwrap(page.anchors.last)
+                XCTAssertTrue(ids.insert(added.id).inserted)
+                XCTAssertNil(added.layerID)
+                XCTAssertEqual(added.signature, keys.last)
+                XCTAssertEqual(added.audioSessionID, cut.audioSessionID)
+                XCTAssertEqual(added.seconds, cut.seconds)
+                expected.append(added)
+                XCTAssertEqual(page.anchors, expected)
+                XCTAssertEqual(LayerStrokeTimeline.current(signatures: keys, anchors: page.anchors, pageID: page.id,
+                    layerID: nil, sessionID: cut.audioSessionID, seconds: cut.seconds), Array(1..<count))
+                XCTAssertEqual(LayerStrokeTimeline.current(signatures: keys, anchors: page.anchors, pageID: page.id,
+                    layerID: nil, sessionID: kept.audioSessionID, seconds: kept.seconds), [0])
+                try PageValidation.validate(page)
+            }
+            for _ in 0..<2 {
+                await model.performUndo()
+                expected.removeLast()
+                XCTAssertEqual(model.page?.anchors, expected)
+                XCTAssertEqual(EditorInkSignatures.make(model.canvas.drawing), expected.map(\.signature))
+            }
+            await model.performUndo()
+            XCTAssertEqual(model.page?.anchors, [cut, kept])
+            XCTAssertEqual(EditorInkSignatures.make(model.canvas.drawing), [cut.signature, kept.signature])
+        }
+    }
+
+    @MainActor
+    func testCopyTimedStrokeKeepsAudioOnAnotherLayerButNotInAnotherNotebook() async throws {
+        try await withEditor { model in
+            let (first, copied) = try await installTimedStrokePair(in: model)
+            model.selectedStrokeIndices = [1]
+            XCTAssertTrue(model.copySelection())
+            try await withEditor { other in
+                XCTAssertNotEqual(other.workspace.documentID, model.workspace.documentID)
+                await other.pasteSelection()
+                XCTAssertEqual(other.canvas.drawing.strokes.count, 1)
+                XCTAssertEqual(other.page?.anchors, [])
+            }
+
+            let created = await model.performLayerOperation(.add("Ripasso"))
+            XCTAssertTrue(created)
+            let owner = try XCTUnwrap(model.activeLayerID)
+            await model.pasteSelection()
+            let page = try XCTUnwrap(model.page), drawing = model.canvas.drawing
+            XCTAssertNotEqual(owner, page.id)
+            XCTAssertEqual(drawing.strokes.count, 1)
+            XCTAssertEqual(page.anchors.count, 3)
+            XCTAssertEqual(Array(page.anchors.prefix(2)), [first, copied])
+            let added = try XCTUnwrap(page.anchors.last)
+            XCTAssertEqual(added.layerID, owner)
+            XCTAssertNotEqual(added.id, copied.id)
+            XCTAssertEqual(added.signature, EditorInkSignatures.make(drawing).first)
+            XCTAssertEqual(added.audioSessionID, copied.audioSessionID)
+            XCTAssertEqual(added.seconds, copied.seconds)
+            let hit = try await LayerAudioHit.anchor(at: CGPoint(x: 100, y: 110), tolerance: 4, page: page,
+                live: drawing, owner: owner, workspace: model.workspace, zoom: 1)
+            XCTAssertEqual(hit, added)
+            try PageValidation.validate(page)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.anchors, [first, copied])
+            XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
+        }
+    }
+
     @MainActor
     func testDuplicateMixedSelectionKeepsClipboardMediaAndStrokeAudioInOneUndo() async throws {
         try await withEditor { model in
@@ -874,6 +984,52 @@ final class EditorIntegrationTests: XCTestCase {
             try await model.load(try XCTUnwrap(model.page))
             XCTAssertEqual(model.canvas.drawing.strokes.map { $0.path.creationDate }, [interior, nearby].map { $0.path.creationDate })
             XCTAssertTrue(model.canvas.drawing.strokes.allSatisfy { $0.mask == nil })
+        }
+    }
+
+    @MainActor
+    func testRecordedScratchKeepsLockedTextAndOnlyTheSurvivingStrokeTimeAfterReload() async throws {
+        try await withEditor { model in
+            let (crossed, kept) = try await installTimedStrokePair(in: model)
+            XCTAssertNil(model.page?.layers)
+            model.chooseTool(.pen)
+            model.editWorkspace { $0.scratchErase = true }
+            var locked = TextElement(text: "blu")
+            locked.x = 115; locked.y = 25; locked.width = 70; locked.fontSize = 12
+            var unlocked = TextElement(text: "blu")
+            unlocked.x = locked.x; unlocked.y = locked.y; unlocked.width = locked.width; unlocked.fontSize = locked.fontSize
+            model.mutatePage("Testi") {
+                $0.texts = [locked, unlocked]
+                $0.lockedObjects = [locked.id]
+            }
+            var points: [CGPoint] = []
+            for index in 0..<12 {
+                points.append(CGPoint(x: index % 2 == 0 ? 90 : 160, y: 17 + index * 3))
+            }
+            model.strokeBegan()
+            model.canvas.drawing = PKDrawing(strokes: model.canvas.drawing.strokes + [inkStroke(points)])
+            // Simulate the timestamp added by the recorder before recognition.
+            let scratchKey = try XCTUnwrap(EditorInkSignatures.make(model.canvas.drawing).last)
+            model.page?.anchors.append(StrokeAnchor(signature: scratchKey, audioSessionID: kept.audioSessionID, seconds: 16))
+            model.strokeEnded(); model.finishInkGesture()
+            @MainActor func checkSurvivor() {
+                XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+                XCTAssertEqual(model.page?.texts, [locked])
+                XCTAssertEqual(model.page?.lockedObjects, [locked.id])
+                XCTAssertEqual(model.page?.anchors.map(\.id), [kept.id])
+                XCTAssertEqual(model.page?.anchors.first?.seconds, kept.seconds)
+                XCTAssertEqual(model.page?.anchors.first?.signature, EditorInkSignatures.make(model.canvas.drawing).first)
+            }
+            checkSurvivor()
+            await model.performUndo()
+            XCTAssertEqual(model.page?.texts, [locked, unlocked])
+            XCTAssertEqual(model.page?.anchors, [crossed, kept])
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 2)
+            await model.performRedo()
+            checkSurvivor()
+            let saved = await model.flush(); XCTAssertTrue(saved)
+            try await model.load(try XCTUnwrap(model.page))
+            checkSurvivor()
         }
     }
 

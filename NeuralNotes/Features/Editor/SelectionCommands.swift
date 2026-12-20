@@ -47,7 +47,9 @@ extension EditorViewModel {
         copy.pdfFile = nil; copy.pdfIndex = nil; copy.pdfMarkups = nil; copy.anchors = []; copy.layers = nil
         let layer = original.layers?.first { $0.id == owner }
         let needsComposition = layer?.composition != nil || (!duplicating && (layer?.opacity ?? 1) != 1)
-        let needsAudio = duplicating && drawing != nil && !original.anchors.isEmpty
+        // Preserve the time of each selected stroke in a notebook-local
+        // clipboard. Strip references at paste if the notebook changes.
+        let needsAudio = drawing != nil && !original.anchors.isEmpty
         if needsComposition || needsAudio {
             let old = EditorInkSignatures.make(ink), keys = drawing.map(EditorInkSignatures.make) ?? []
             if needsComposition {
@@ -63,7 +65,7 @@ extension EditorViewModel {
                 copy.anchors = original.anchors.compactMap { anchor in
                     guard (anchor.layerID ?? original.id) == owner, (anchor.strokeOccurrence ?? 0) == 0,
                           let key = selected[anchor.signature] else { return nil }
-                    var value = anchor; value.id = UUID(); value.signature = key
+                    var value = anchor; value.layerID = nil; value.signature = key
                     return value
                 }
             }
@@ -85,7 +87,8 @@ extension EditorViewModel {
 
     @discardableResult
     func copySelection(maximumBytes: Int = 32 * 1024 * 1024) -> Bool {
-        guard let original = page, let content = selectionContent(from: original, ink: canvas.drawing, duplicating: false) else { return false }
+        guard canEditActiveLayer, let original = page,
+              let content = selectionContent(from: original, ink: canvas.drawing, duplicating: false) else { return false }
         let copy = content.page, bytes = content.drawing?.dataRepresentation()
         do { EditorClipboard.current = try SelectionSnapshot(page: copy, drawing: bytes, source: workspace.package, maximumBytes: maximumBytes) }
         catch { self.error = "Selezione non copiata: controlla che i media esistano e scegli una parte più piccola (limite \(max(0, maximumBytes) / (1024 * 1024)) MB). Gli originali restano nel foglio."; return false }
@@ -120,6 +123,7 @@ extension EditorViewModel {
         let owner = drawingLayerID ?? original.id
         if plainText { for i in copy.texts.indices { copy.texts[i].rtf = nil; copy.texts[i].fontSize = 18 } }
         if !sameDocument {
+            copy.anchors = []
             if var values = copy.shapes { for i in values.indices { values[i].audioAnchor = nil }; copy.shapes = values }
             if var values = copy.connectors { for i in values.indices { values[i].audioAnchor = nil }; copy.connectors = values }
         }
@@ -213,6 +217,8 @@ extension EditorViewModel {
             let mapping = Dictionary(zip(oldKeys, addedKeys), uniquingKeysWith: { first, _ in first })
             for var anchor in copy.anchors {
                 guard let signature = mapping[anchor.signature] else { continue }
+                // Each paste needs a distinct identity and the new layer owner.
+                anchor.id = UUID(); anchor.layerID = owner == original.id ? nil : owner
                 anchor.signature = signature; result.anchors.append(anchor)
             }
             if let composition = copy.layers?.first?.composition {
@@ -231,6 +237,7 @@ extension EditorViewModel {
     }
 
     func selectInsertedContent(_ ids: Set<UUID>, strokes: Range<Int>?) {
+        if selectionPageDragMode { selectionPageDragMode = false }
         selectedIDs = ids
         selectionIncludesInk = strokes?.isEmpty == false
         selectedStrokeIndices = selectionIncludesInk ? strokes.map { Set($0) } : nil

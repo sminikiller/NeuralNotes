@@ -233,6 +233,45 @@ final class SelectionTransferTests: XCTestCase {
         }
     }
 
+    @MainActor func testDirectPageTransferAndCutCloseThumbnailsAndRetireTheirDragTickets() async throws {
+        try await fixture { model in
+            let note = TextElement(text: "Selezione modificabile")
+            model.mutatePage("Nota") { $0.texts = [note] }
+            let source = try XCTUnwrap(model.page)
+            await model.addPage()
+            let other = try XCTUnwrap(model.page)
+            await model.select(source)
+            model.chooseTool(.objects); model.selectedObjectID = note.id
+            model.selectionPageDragMode = true
+            let drag = try XCTUnwrap(model.makeSelectionPageDrag())
+
+            // An alternative to dropping: choose "Altra pagina" while the rail is open.
+            await model.transferSelection(to: nil, copy: false)
+            XCTAssertNil(model.error)
+            let destination = try XCTUnwrap(model.page)
+            XCTAssertNotEqual(destination.id, source.id)
+            XCTAssertNotEqual(destination.id, other.id)
+            let inserted = try XCTUnwrap(destination.texts.first)
+            XCTAssertEqual(inserted.text, note.text)
+            XCTAssertEqual(model.selectedIDs, [inserted.id])
+            XCTAssertFalse(model.selectionPageDragMode)
+            XCTAssertNil(model.activeSelectionPageDrag)
+
+            model.selectionPageDragMode = true
+            let next = try XCTUnwrap(model.makeSelectionPageDrag())
+            XCTAssertNotEqual(next.ticket, drag.ticket)
+            model.cutSelection()
+            XCTAssertFalse(model.selectionPageDragMode)
+            XCTAssertNil(model.activeSelectionPageDrag)
+            XCTAssertTrue(model.selectedIDs.isEmpty)
+            await model.pasteSelection()
+            let pasted = try XCTUnwrap(model.page?.texts.first)
+            XCTAssertEqual(pasted.text, note.text)
+            XCTAssertEqual(model.selectedIDs, [pasted.id])
+            XCTAssertFalse(model.selectionPageDragMode)
+        }
+    }
+
     @MainActor func testPrivatePageDragMovesOrCopiesWithOneUndoAndRejectsReplay() async throws {
         for copy in [false, true] {
             try await fixture { model in

@@ -19,7 +19,7 @@ extension ImageElement {
 @MainActor
 extension EditorViewModel {
     var selectionBounds: CGRect {
-        guard let page else { return .null }
+        guard canEditActiveLayer, let page else { return .null }
         var result = selectionIncludesInk ? selectedInkBounds : .null
         guard !selectedIDs.isEmpty else { return result }
         let ids = scopedSelectionIDs(in: page)
@@ -52,7 +52,7 @@ extension EditorViewModel {
     }
     func transformSelection(scale: CGFloat = 1, degrees: CGFloat = 0, anchor: CGPoint? = nil) {
         finishInkGesture(); endTextEdit()
-        guard hasLease, !interactionBusy, !loading, !navigating, var page, (0.2...5).contains(scale), degrees.isFinite else { return }
+        guard canEditActiveLayer, hasLease, !interactionBusy, !loading, !navigating, var page, (0.2...5).contains(scale), degrees.isFinite else { return }
         selectedIDs = scopedSelectionIDs(in: page)
         let bounds = selectionBounds; guard !bounds.isNull else { return }
         let before = captureEdit(ink: selectionIncludesInk)
@@ -115,7 +115,8 @@ extension EditorViewModel {
         recordEdit(before, label: degrees == 0 ? "Ridimensiona selezione" : "Ruota selezione"); drawingChanged()
     }
     func recolorSelection(_ color: InkColor) {
-        finishInkGesture(); guard hasLease, !interactionBusy, color.isValid else { return }
+        finishInkGesture()
+        guard canEditActiveLayer, hasLease, !interactionBusy, !loading, !navigating, color.isValid else { return }
         let before = captureEdit(ink: selectionIncludesInk)
         if selectionIncludesInk {
             canvas.drawing = PKDrawing(strokes: canvas.drawing.strokes.enumerated().map { index, stroke in
@@ -140,7 +141,7 @@ extension EditorViewModel {
     }
     func changeSelectionWidth(_ width: Double) {
         finishInkGesture()
-        guard hasLease, !interactionBusy, !navigating, !loading, width.isFinite, (0.5...40).contains(width) else { return }
+        guard canEditActiveLayer, hasLease, !interactionBusy, !navigating, !loading, width.isFinite, (0.5...40).contains(width) else { return }
         let before = captureEdit(ink: selectionIncludesInk)
         if selectionIncludesInk {
             canvas.drawing = PKDrawing(strokes: canvas.drawing.strokes.enumerated().map { index, stroke in

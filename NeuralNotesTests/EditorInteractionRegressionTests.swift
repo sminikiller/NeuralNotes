@@ -503,6 +503,61 @@ final class EditorInteractionRegressionTests: XCTestCase {
             XCTAssertEqual(EditorInkSignatures.make(model.canvas.drawing), signatures)
         }
     }
+    @MainActor func testProtectedBaseInkRejectsLassoRectangleAndStaleCommandsWithoutBlockingNavigation() async throws {
+        try await fixture { model, host in
+            let interaction = try XCTUnwrap(host.interaction)
+            let pan = try XCTUnwrap(host.gestureRecognizers?.first { $0 is UIPanGestureRecognizer && $0.delegate === interaction })
+            let fit = try XCTUnwrap(host.canvas.gestureRecognizers?.first { $0.name == "pageFitGesture" })
+            var base = try XCTUnwrap(model.page)
+            var text = TextElement(text: "Prova")
+            text.x = 170; text.y = 160; text.width = 90
+            base.texts = [text]
+            let protected = try [
+                PageLayerEditing.lock(base.id, locked: true, in: base),
+                PageLayerEditing.visibility(base.id, visible: false, in: base),
+                PageLayerEditing.opacity(base.id, value: 0, in: base)
+            ]
+            let drawing = PKDrawing(strokes: [ink()])
+            model.installNativeInk(drawing)
+            let path = UIBezierPath(rect: CGRect(x: 80, y: 80, width: 240, height: 200))
+            let points = [CGPoint(x: 80, y: 80), CGPoint(x: 320, y: 80), CGPoint(x: 320, y: 280), CGPoint(x: 80, y: 280)]
+            for page in protected {
+                model.page = base; model.multiSelection = false; model.chooseTool(.lasso)
+                XCTAssertTrue(interaction.gestureRecognizerShouldBegin(pan))
+                interaction.selectDocumentArea(path, polygonPoints: points)
+                XCTAssertEqual(model.selectedIDs, [text.id])
+                XCTAssertEqual(model.selectedStrokeIndices, [0])
+                XCTAssertEqual(model.arrangementCount, 2)
+
+                // Simulate a command delivered after the selection lost its editable owner.
+                model.page = page; model.configureTool()
+                let generation = model.inkDisplayGeneration
+                XCTAssertFalse(model.canEditActiveLayer)
+                XCTAssertNil(interaction.hit(CGPoint(x: 180, y: 165)))
+                XCTAssertTrue(model.selectionBounds.isNull)
+                XCTAssertEqual(model.arrangementCount, 0)
+                XCTAssertFalse(model.copySelection())
+                model.recolorSelection(.red); model.changeSelectionWidth(10)
+                model.transformSelection(scale: 1.5, degrees: 30); model.arrangeSelection(.left)
+                XCTAssertEqual(model.page, page)
+                XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, drawing))
+                XCTAssertEqual(model.inkDisplayGeneration, generation)
+                XCTAssertFalse(model.dirty); XCTAssertNil(model.history.undo)
+
+                model.multiSelection = true
+                for freehand in [true, false] {
+                    model.selectFreehand = freehand; model.selectRectangle = !freehand
+                    XCTAssertFalse(interaction.gestureRecognizerShouldBegin(pan))
+                    XCTAssertTrue(host.canvas.panGestureRecognizer.isEnabled)
+                    XCTAssertTrue(interaction.gestureRecognizerShouldBegin(fit))
+                    interaction.selectDocumentArea(path, polygonPoints: points)
+                    XCTAssertTrue(model.selectedIDs.isEmpty)
+                    XCTAssertFalse(model.selectionIncludesInk); XCTAssertNil(model.selectedStrokeIndices)
+                }
+            }
+        }
+    }
+
     @MainActor func testLassoTapSelectsTheInteriorOfUnfilledClosedShapesAndAnArcContour() async throws {
         try await fixture { model, host in
             model.chooseTool(.lasso)
@@ -558,6 +613,44 @@ final class EditorInteractionRegressionTests: XCTestCase {
                 let outside = CGPoint(x: box.midX + 60, y: box.midY + 60)
                 XCTAssertEqual(interaction.hit(outside), back.id, "Text at \(angle)°")
             }
+        }
+    }
+
+    @MainActor func testRectangleSelectionRejectsEmptyRotatedCornersButKeepsEdgeCrossingsAndFreehandRules() async throws {
+        try await fixture { model, host in
+            let interaction = try XCTUnwrap(host.interaction)
+            @MainActor func select(_ rect: CGRect) -> Set<UUID> {
+                let points = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                              CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+                interaction.selectDocumentArea(UIBezierPath(rect: rect), polygonPoints: points)
+                return model.selectedIDs
+            }
+            model.chooseTool(.objects); model.selectRectangle = true
+            var back = ImageElement(file: "attachments/back.png", width: 40, height: 40)
+            back.x = 280; back.y = 180
+            var photo = ImageElement(file: "attachments/photo.png", width: 200, height: 40)
+            photo.x = 150; photo.y = 230; photo.rotation = 45
+            model.page?.images = [back, photo]
+            XCTAssertEqual(select(CGRect(x: 295, y: 195, width: 10, height: 10)), [back.id])
+            let inside = CGRect(x: 295, y: 295, width: 10, height: 10)
+            XCTAssertEqual(select(inside), [photo.id])
+            // Both rectangles cross even though neither contains a corner of the other.
+            XCTAssertEqual(select(CGRect(x: 290, y: 160, width: 20, height: 180)), [back.id, photo.id])
+            XCTAssertEqual(select(CGRect(x: 295, y: 258, width: 10, height: 10)), [photo.id])
+
+            model.chooseTool(.lasso)
+            XCTAssertTrue(select(inside).isEmpty)
+            XCTAssertEqual(select(CGRect(x: 245, y: 245, width: 10, height: 10)), [photo.id])
+
+            model.chooseTool(.objects); model.selectRectangle = true
+            var text = TextElement(text: "Prova")
+            text.x = 150; text.y = 235; text.width = 200; text.fontSize = 20; text.rotation = -45
+            model.page?.images = []; model.page?.texts = [text]
+            let page = try XCTUnwrap(model.page)
+            let box = RichText.bounds(text, pageHeight: page.height)
+            let corner = CGRect(x: box.midX + 55, y: box.midY + 55, width: 10, height: 10)
+            XCTAssertTrue(select(corner).isEmpty)
+            XCTAssertEqual(select(corner.offsetBy(dx: 0, dy: -120)), [text.id])
         }
     }
 

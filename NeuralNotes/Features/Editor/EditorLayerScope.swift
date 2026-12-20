@@ -17,7 +17,10 @@ extension EditorViewModel {
     }
     func rebaseLayerInkMembership(from original: PageSnapshot, old: PKDrawing, new: PKDrawing,
                                   retainedIndices: [Int], includeAudio: Bool = true) {
-        guard original.layers != nil, var value = page, value.id == original.id else { return }
+        // On unlayered pages, two strokes can still share a creation date.
+        // Removing the first shifts the survivor's signature from :1 to :0.
+        guard original.layers != nil || (includeAudio && !original.anchors.isEmpty),
+              var value = page, value.id == original.id else { return }
         let owner = drawingLayerID ?? original.id
         let oldKeys = EditorInkSignatures.make(old), newKeys = EditorInkSignatures.make(new)
         if let index = value.layers?.firstIndex(where: { $0.id == owner }) {

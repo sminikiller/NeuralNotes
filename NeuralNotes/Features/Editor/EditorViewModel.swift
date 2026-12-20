@@ -208,7 +208,13 @@ final class EditorViewModel {
             } else { selectedObjectStorage = newValue }
         }
     }
-    var selectionPageDragMode = false { didSet { configureTool() } }
+    var selectionPageDragMode = false {
+        didSet {
+            guard oldValue != selectionPageDragMode else { return }
+            if !selectionPageDragMode { activeSelectionPageDrag = nil }
+            configureTool()
+        }
+    }
     var selectionDragCopy = false
     var selectionDropPending = false
     @ObservationIgnored let pageDropTargets = NSMapTable<NSUUID, UIView>.strongToWeakObjects()
@@ -226,7 +232,13 @@ final class EditorViewModel {
     }
     var selectedObjectID: UUID? {
         get { selectedIDs.first }
-        set { selectedIDs = newValue.map { [$0] } ?? []; selectionIncludesInk = false; selectedStrokeIndices = nil }
+        set {
+            selectedIDs = newValue.map { [$0] } ?? []
+            selectionIncludesInk = false; selectedStrokeIndices = nil
+            // A thumbnail drag belongs to the old selection. Cut, history or
+            // loading another page must release the handles immediately.
+            if selectionPageDragMode { selectionPageDragMode = false }
+        }
     }
     var multiSelection = false
     var selectRectangle = false

@@ -75,7 +75,7 @@ extension EditorViewModel {
         laserActive = false
         guard !hasActiveStroke else { return }
         if zoomWritingOpen, item.draftingKind != nil || item == .protractor { closeZoomWriting() }
-        if item != .objects && item != .lasso { selectionPageDragMode = false; activeSelectionPageDrag = nil }
+        if item != .objects && item != .lasso { selectionPageDragMode = false }
         cancelMaintenance()
         if item == .lens, tool != .lens { toolBeforeLens = tool }
         if let kind = item.draftingKind {

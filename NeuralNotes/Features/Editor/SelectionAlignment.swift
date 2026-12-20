@@ -5,7 +5,7 @@ import NeuralNotesCore
 @MainActor
 extension EditorViewModel {
     var arrangementCount: Int {
-        guard let page else { return 0 }
+        guard canEditActiveLayer, let page else { return 0 }
         // The toolbar only needs a count. Computing every rich text layout
         // belongs to the actual alignment gesture, never to a view refresh.
         let ink = selectionIncludesInk ? 1 : 0
@@ -23,7 +23,7 @@ extension EditorViewModel {
     }
     func arrangeSelection(_ action: SelectionArrangement) {
         finishInkGesture(); endTextEdit()
-        guard hasLease, !interactionBusy, !loading, !navigating, var page else { return }
+        guard canEditActiveLayer, hasLease, !interactionBusy, !loading, !navigating, var page else { return }
         var originals = Dictionary(uniqueKeysWithValues: snapObjects(page).filter { selectedIDs.contains($0.id) && !$0.locked }.map { ($0.id, $0.rect) })
         let inkID = UUID(), inkBounds = selectedInkBounds
         if selectionIncludesInk, !inkBounds.isNull, !inkBounds.isEmpty { originals[inkID] = SnapRect(inkBounds) }

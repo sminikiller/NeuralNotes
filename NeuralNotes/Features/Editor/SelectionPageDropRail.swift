@@ -34,7 +34,7 @@ struct SelectionPageDropRail: View {
                 Spacer(minLength: 4)
                 Picker("Operazione", selection: $model.selectionDragCopy) { Text("Sposta").tag(false); Text("Copia").tag(true) }
                     .pickerStyle(.menu).disabled(model.selectionDropPending)
-                Button { model.selectionPageDragMode = false; model.activeSelectionPageDrag = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
+                Button { model.selectionPageDragMode = false } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
                     .accessibilityLabel("Chiudi miniature di destinazione").disabled(model.selectionDropPending)
             }
             ScrollView(.horizontal, showsIndicators: true) {

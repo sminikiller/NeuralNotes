@@ -211,15 +211,7 @@ private struct SelectionActionStrip: View {
     }
 
     @ViewBuilder private var editing: some View {
-        if hasSelection {
-            Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
-                .accessibilityLabel("Copia selezione").help("Copia selezione")
-                .accessibilityIdentifier("selectionQuickCopy")
-            Button("Taglia", systemImage: "scissors") { model.cutSelection() }
-                .accessibilityIdentifier("selectionQuickCut").help("Taglia selezione")
-        }
-        Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
-            .accessibilityIdentifier("selectionQuickPaste").help("Incolla")
+        SelectionClipboardButtons(model: model, hasSelection: hasSelection)
         if selectedImage {
             Button("Ritaglia", systemImage: "crop", action: crop)
                 .accessibilityIdentifier("selectionQuickCrop").help("Ritaglia immagine")
@@ -309,6 +301,24 @@ private struct SelectionActionOptions: View {
             }))
             if model.page?.lockedObjects?.isEmpty == false { Button("Sblocca tutti gli oggetti") { model.unlockObjects() } }
         }
+    }
+}
+
+/// Paste must remain available when Cut removes the last item on the sheet.
+@MainActor
+struct SelectionClipboardButtons: View {
+    let model: EditorViewModel
+    let hasSelection: Bool
+    var body: some View {
+        if hasSelection {
+            Button("Copia", systemImage: "doc.on.doc") { model.copySelection() }
+                .accessibilityLabel("Copia selezione").help("Copia selezione")
+                .accessibilityIdentifier("selectionQuickCopy")
+            Button("Taglia", systemImage: "scissors") { model.cutSelection() }
+                .accessibilityIdentifier("selectionQuickCut").help("Taglia selezione")
+        }
+        Button("Incolla", systemImage: "doc.on.clipboard") { Task { await model.pasteSelection() } }
+            .accessibilityIdentifier("selectionQuickPaste").help("Incolla")
     }
 }
 
