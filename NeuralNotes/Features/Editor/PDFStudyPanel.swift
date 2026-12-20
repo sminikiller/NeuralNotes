@@ -143,9 +143,18 @@ final class PDFStudyController: NSObject {
         didReadPage?(file, index)
     }
     @objc private func pageChanged(_ notification: Notification) { capturePosition() }
+
+    // PDFKit can still report a previous outline destination after the scroll
+    // view has moved. Respect its tie-break between visible pages only.
+    private func visiblePage(in view: PDFView) -> PDFPage? {
+        guard view is ConceptPDFView, !view.bounds.isEmpty else { return view.currentPage }
+        if let page = view.currentPage,
+           view.bounds.intersects(view.convert(page.bounds(for: view.displayBox), from: page)) { return page }
+        return view.page(for: CGPoint(x: view.bounds.midX, y: view.bounds.midY), nearest: true)
+    }
     func capturePosition() {
         guard !installingDocument, !positioning, let view, (view as? ConceptPDFView)?.onReadyForNavigation == nil,
-              let page = view.currentPage, let document = view.document else { return }
+              let document = view.document else { return }
         if let jump, let scroll = StudySlideScrollPosition.scrollView(in: view) {
             // Keyboards and split-pane resizing can move the offset without
             // changing the visible destination. Keep the requested page then.
@@ -160,6 +169,7 @@ final class PDFStudyController: NSObject {
             } else if abs(scroll.contentOffset.y - jump.y) < 0.5 { return }
         }
         if jump != nil { clearJump() }
+        guard let page = visiblePage(in: view) else { return }
         recordPage(document.index(for: page))
     }
     // A user jump supersedes Return's pending automatic navigation. Keep
@@ -181,9 +191,27 @@ final class PDFStudyController: NSObject {
         guard let page = view?.document?.page(at: index) else { return }
         navigate(to: page, index: index)
     }
-    func seekSlide(to fraction: CGFloat, in scroll: StudySlideScrollPosition) {
+    func seekSlide(to fraction: CGFloat, in position: StudySlideScrollPosition, finished: Bool = true) {
+        guard let reader = view as? ConceptPDFView, reader.slideScroll === position,
+              let document = reader.document, pageCount > 0 else { return }
+        positioning = true
+        defer { positioning = false }
+        guard let scroll = position.seek(to: fraction) else { return }
         selectFirstWhenReady = false
-        scroll.seek(to: fraction)
+        if jump != nil { clearJump() }
+        // Several short slides can occupy the same viewport at either end.
+        // Keep the exact offset, including the bottom of a zoomed last slide.
+        if finished { reader.layoutIfNeeded() }
+        let index: Int
+        if fraction <= 0 { index = 0 }
+        else if fraction >= 1 { index = pageCount - 1 }
+        else if let page = visiblePage(in: reader) { index = document.index(for: page) }
+        else { return }
+        if finished {
+            if let target = document.page(at: index) { userChose(target) }
+            rememberJump(in: scroll)
+        }
+        recordPage(index)
     }
     func openOutline(_ destination: PDFDestination) {
         guard let view, let document = view.document, let page = destination.page, page.document === document else { return }
@@ -195,7 +223,11 @@ final class PDFStudyController: NSObject {
             userChose(page)
             (view as? ConceptPDFView)?.onReadyForNavigation = nil
             clearJump()
-            view.go(to: destination)
+            UIView.performWithoutAnimation {
+                view.go(to: destination)
+                view.layoutIfNeeded()
+            }
+            capturePosition()
         }
     }
     private func navigate(to page: PDFPage, index: Int, match: PDFSelection? = nil) {
@@ -680,10 +712,12 @@ final class StudySlideScrollPosition {
         }
     }
 
-    func seek(to fraction: CGFloat) {
-        guard let scrollView, let range = verticalRange(in: scrollView) else { return }
+    @discardableResult
+    func seek(to fraction: CGFloat) -> UIScrollView? {
+        guard fraction.isFinite, let scrollView, let range = verticalRange(in: scrollView) else { return nil }
         let y = range.lowerBound + min(1, max(0, fraction)) * (range.upperBound - range.lowerBound)
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
+        return scrollView
     }
 }
 
@@ -719,9 +753,11 @@ private struct StudySlideScrubber: View {
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("studySlideScrubber"))
                 .updating($dragging) { _, state, _ in state = true }
                 .onChanged { gesture in
+                    // Holding the thumb to read its number is not navigation.
+                    guard dragStart != nil || gesture.translation.height != 0 else { return }
                     let start = dragStart ?? progress
                     dragStart = start
-                    controller.seekSlide(to: start + gesture.translation.height / travel, in: scroll)
+                    controller.seekSlide(to: start + gesture.translation.height / travel, in: scroll, finished: false)
                 }
                 .onEnded { gesture in
                     if let dragStart {

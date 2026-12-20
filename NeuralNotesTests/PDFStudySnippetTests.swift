@@ -283,6 +283,38 @@ final class PDFStudySnippetTests: XCTestCase {
         return (controller, view, try XCTUnwrap(StudySlideScrollPosition.scrollView(in: view)), document)
     }
 
+    @MainActor func testSlideThumbRemembersBothEdgesWhenSeveralSlidesShareTheViewport() async throws {
+        let (controller, view, scroll, document) = try shortSlideReader(height: 1050)
+        defer { controller.detach() }
+        let position = StudySlideScrollPosition()
+        view.slideScroll = position
+        position.bind(to: view)
+        var saved: Int?
+        controller.didReadPage = { _, index in saved = index }
+        controller.go(to: 2)
+        for index in [5, 0] {
+            let progress: CGFloat = index == 0 ? 0 : 1
+            controller.seekSlide(to: progress, in: position, finished: false)
+            XCTAssertEqual(controller.currentIndex, index)
+            controller.seekSlide(to: progress, in: position)
+            await Task.yield()
+            controller.capturePosition()
+            let target = try XCTUnwrap(document.page(at: index))
+            XCTAssertTrue(view.bounds.intersects(view.convert(target.bounds(for: view.displayBox), from: target)))
+            XCTAssertEqual(controller.currentIndex, index)
+            XCTAssertEqual(saved, index)
+            let top = -scroll.adjustedContentInset.top
+            let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            XCTAssertEqual(scroll.contentOffset.y, index == 0 ? top : bottom, accuracy: 1)
+        }
+        // An invalid input or a gesture left over from an older deck does nothing.
+        controller.seekSlide(to: .nan, in: position)
+        controller.seekSlide(to: 1, in: StudySlideScrollPosition())
+        XCTAssertEqual(controller.currentIndex, 0)
+        XCTAssertEqual(saved, 0)
+        XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1)
+    }
+
     @MainActor func testSmallScrollReleasesExplicitJumpWithoutAPDFKitPageChange() async throws {
         let (controller, view, scroll, document) = try shortSlideReader(height: 1050)
         defer { controller.detach() }
@@ -418,6 +450,11 @@ final class PDFStudySnippetTests: XCTestCase {
         controller.capturePosition()
         XCTAssertNil(controller.matchIndex)
         XCTAssertEqual(controller.currentIndex, 0)
+        XCTAssertEqual(saved, 0)
+        let scroll = try XCTUnwrap(StudySlideScrollPosition.scrollView(in: view))
+        XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1)
+        let first = try XCTUnwrap(document.page(at: 0))
+        XCTAssertTrue(view.bounds.intersects(view.convert(first.bounds(for: view.displayBox), from: first)))
         controller.showMatch(.previous)
         XCTAssertEqual(controller.currentIndex, 6)
         XCTAssertTrue(view.currentSelection?.pages.first === hit)
