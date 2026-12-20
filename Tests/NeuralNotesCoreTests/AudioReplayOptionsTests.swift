@@ -2,6 +2,40 @@ import XCTest
 @testable import NeuralNotesCore
 
 final class AudioReplayOptionsTests: XCTestCase {
+    func testPauseAtEndPlaysTheTailUntilRecordingResumesWithoutMovingTheBookmark() {
+        var lesson = AudioSession(title: "Lezione")
+        var first = AudioTimelineSegment(file: "audio/first.caf", start: 0, hostStart: 0)
+        first.duration = 10
+        let empty = AudioTimelineSegment(file: "audio/empty.caf", start: 10, hostStart: 0)
+        lesson.segments = [first, empty]
+        lesson.bookmarks = [.init(title: "Pausa", seconds: 10), .init(title: "Duplicato", seconds: 10)]
+        XCTAssertEqual(AudioReplay.referenceStart(at: 10, duration: lesson.duration), 5)
+        XCTAssertEqual(AudioReplay.keyPoints(lesson), [0, 5])
+        XCTAssertEqual(AudioReplay.keyPoint(1, from: 0, session: lesson), 5)
+        XCTAssertEqual(AudioLibraryQuery.firstMatch(in: lesson, query: "Pausa")?.seconds, 10)
+        XCTAssertEqual(TranscriptChapters.make(session: lesson).last?.start, 10)
+
+        var next = AudioTimelineSegment(file: "audio/next.caf", start: 10, hostStart: 0)
+        next.duration = 5
+        lesson.segments.append(next)
+        XCTAssertEqual(AudioReplay.referenceStart(at: 10, duration: lesson.duration), 10)
+        XCTAssertEqual(AudioReplay.keyPoints(lesson), [0, 10])
+        XCTAssertEqual(AudioReplay.keyPoint(1, from: 5, session: lesson), 10)
+        XCTAssertEqual(lesson.bookmarks?.map(\.seconds), [10, 10])
+    }
+
+    func testReferenceStartsAreExactInsideTheRecordingAndRejectUnplayableTimes() {
+        XCTAssertEqual(AudioReplay.referenceStart(at: 1.25, duration: 1.25), 0)
+        XCTAssertEqual(AudioReplay.referenceStart(at: 14.999, duration: 15), 14.999)
+        XCTAssertEqual(AudioReplay.referenceStart(at: 15, duration: 15), 10)
+        XCTAssertEqual(AudioReplay.referenceStart(at: 0, duration: 15), 0)
+        XCTAssertNil(AudioReplay.referenceStart(at: 0, duration: 0))
+        XCTAssertNil(AudioReplay.referenceStart(at: 1, duration: .infinity))
+        XCTAssertNil(AudioReplay.referenceStart(at: .nan, duration: 10))
+        XCTAssertNil(AudioReplay.referenceStart(at: -1, duration: 10))
+        XCTAssertNil(AudioReplay.referenceStart(at: 10.1, duration: 10))
+    }
+
     func testKeyPointsUseBookmarksAndLongTranscriptGapsWithoutDuplicatingOrInventingTimes() {
         var session = AudioSession(title: "Lezione")
         var media = AudioTimelineSegment(file: "audio/test.caf", start: 0, hostStart: 0); media.duration = 180; session.segments = [media]

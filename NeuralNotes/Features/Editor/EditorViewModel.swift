@@ -925,7 +925,7 @@ final class EditorViewModel {
                       let session = audio.sessions.first(where: { $0.id == anchor.audioSessionID })
                         ?? (audio.active?.id == anchor.audioSessionID ? audio.active : nil) else { return }
                 if audio.recording { await audio.pause(reason: "Ascolto di un tratto") }
-                await audio.play(session, at: anchor.seconds)
+                await audio.play(session, from: .reference(anchor.seconds))
             } catch { self.error = error.localizedDescription }
             return
         }
@@ -967,6 +967,6 @@ final class EditorViewModel {
             error = "Questo tratto non ha un collegamento audio. Scrivi durante una registrazione per crearne uno."; return
         }
         if audio.recording { await audio.pause(reason: "Ascolto di un tratto") }
-        await audio.play(session, at: anchor.seconds)
+        await audio.play(session, from: .reference(anchor.seconds))
     }
 }

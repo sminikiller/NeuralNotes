@@ -12,10 +12,11 @@ final class AudioActionsUITests: XCTestCase {
         XCTAssertFalse(app.textFields["transcriptTitle"].exists)
     }
     @MainActor
-    private func openAudio(_ app: XCUIApplication) {
+    private func openAudio(_ app: XCUIApplication, extraArguments: [String] = []) {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
-        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-audio-fixture"]; app.launch()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-audio-fixture"] + extraArguments
+        app.launch()
         let notebook = app.buttons.matching(NSPredicate(format: "label == %@", "Audio UI test")).firstMatch
         XCTAssertTrue(notebook.waitForExistence(timeout: 10)); notebook.tap()
         let editor = app.buttons["openEditorButton"]; XCTAssertTrue(editor.waitForExistence(timeout: 5)); editor.tap()
@@ -24,6 +25,35 @@ final class AudioActionsUITests: XCTestCase {
         if !app.buttons["editorAudio"].exists { focus.tap() }
         let audio = app.buttons["editorAudio"]; XCTAssertTrue(audio.waitForExistence(timeout: 5)); audio.tap()
     }
+    @MainActor
+    func testFinalBookmarkKeepsItsLabelAndPlaysTheEndOfTheLesson() {
+        let app = XCUIApplication()
+        openAudio(app, extraArguments: ["--ui-audio-terminal-bookmark"])
+        let field = app.searchFields.matching(NSPredicate(
+            format: "placeholderValue == %@", "Lezioni, segnalibri e trascrizioni")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("conclusione\n")
+        let match = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "audioMatch-")).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 6))
+        XCTAssertEqual(match.label, "Ascolta da 00:01:25")
+
+        let bookmark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "audioPlayBookmark-")).firstMatch
+        let button = reveal(bookmark, in: app)
+        XCTAssertTrue(button.label.contains("00:01:30"))
+        XCTAssertTrue(button.label.contains("Conclusione"))
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "audio-final-bookmark"
+        capture.lifetime = .keepAlways
+        add(capture)
+        button.tap()
+        let display = app.staticTexts["audioPlaybackClock"]
+        XCTAssertTrue(display.waitForExistence(timeout: 5))
+        let position = playbackSeconds(display)
+        XCTAssertGreaterThanOrEqual(position, 85)
+        XCTAssertLessThan(position, 90)
+    }
+
     @MainActor
     func testSearchTranscriptPlaysTheMatchingPhraseAndRespectsCollections() {
         let app = XCUIApplication()

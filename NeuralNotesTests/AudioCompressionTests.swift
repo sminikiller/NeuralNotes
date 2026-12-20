@@ -94,6 +94,66 @@ final class AudioCompressionTests: XCTestCase {
         await audio.close()
     }
 
+    @MainActor func testPausedBookmarkPlaysTailThenExactBoundaryAfterResumeAndSave() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = try recordingWorkspace(root)
+        let audio = AudioController(workspace: workspace)
+        audio.recorderFactory = { url in
+            try self.writePCM(url, frames: 441_000)
+            return TestRecorder(url: url, starts: true)
+        }
+        await audio.start()
+        await audio.pause()
+        await audio.addBookmark(title: "Pausa")
+        let paused = try XCTUnwrap(audio.active)
+        let first = try XCTUnwrap(paused.bookmarks?.first)
+        XCTAssertEqual(first.seconds, 10)
+        await audio.play(paused, from: .bookmark(first.id))
+        XCTAssertNil(audio.error)
+        XCTAssertEqual(audio.playingSessionID, paused.id)
+        XCTAssertEqual(audio.playback, 5, accuracy: 0.001)
+        await audio.play(paused, at: paused.duration)
+        XCTAssertNil(audio.playingSessionID)
+        XCTAssertEqual(audio.playback, 10)
+
+        await audio.start()
+        await audio.pause()
+        await audio.addBookmark(title: "Conclusione")
+        await audio.finish()
+        await audio.compressionTask?.value
+        let saved = try await workspace.catalog()
+        let lesson = try XCTUnwrap(saved.sessions.first)
+        let last = try XCTUnwrap(lesson.bookmarks?.last)
+        XCTAssertEqual(lesson.state, "finished")
+        XCTAssertEqual(lesson.bookmarks?.map(\.seconds), [10, 20])
+        // Use the pre-resume snapshot on purpose. The first mark now starts
+        // part two, and the second mark did not exist in that snapshot.
+        await audio.play(paused, from: .bookmark(first.id))
+        XCTAssertNil(audio.error)
+        XCTAssertEqual(audio.playingSessionID, lesson.id)
+        XCTAssertEqual(audio.playback, 10, accuracy: 0.001)
+        audio.playback = 9.5 // simulate a UI tick still showing the previous segment
+        await audio.skipToKeyPoint(1)
+        XCTAssertEqual(audio.playback, 15, accuracy: 0.001)
+        audio.stopPlayback()
+        await audio.play(paused, from: .bookmark(last.id))
+        XCTAssertEqual(audio.playingSessionID, lesson.id)
+        XCTAssertEqual(audio.playback, 15, accuracy: 0.001)
+        await audio.skipPlayback(by: 15)
+        XCTAssertNil(audio.playingSessionID)
+        XCTAssertEqual(audio.playback, 20)
+        await audio.play(paused, from: .reference(last.seconds))
+        XCTAssertEqual(audio.playingSessionID, lesson.id)
+        XCTAssertEqual(audio.playback, 15, accuracy: 0.001)
+        audio.stopPlayback()
+        await audio.removeBookmark(last, sessionID: lesson.id)
+        await audio.play(lesson, from: .bookmark(last.id))
+        XCTAssertNotNil(audio.error)
+        XCTAssertNil(audio.playingSessionID)
+        await audio.close()
+    }
+
     @MainActor func testOtherWindowCannotStealDeviceAndBookmarksOnlyUseTheirOwnTimeline() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -297,13 +357,14 @@ final class AudioCompressionTests: XCTestCase {
         await audio.close()
     }
 
-    private func writePCM(_ url: URL) throws {
+    private func writePCM(_ url: URL, frames: Int = 143_325) throws {
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100.0,
             AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false]
         let file = try AVAudioFile(forWriting: url, settings: settings)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192))
         let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        var offset = 0, total = 143325
+        var offset = 0
+        let total = frames
         while offset < total {
             let count = min(8192, total - offset); buffer.frameLength = AVAudioFrameCount(count)
             for i in 0..<count {

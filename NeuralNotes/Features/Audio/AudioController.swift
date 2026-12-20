@@ -332,8 +332,32 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         } catch { self.error = "Audio conservato sul dispositivo, ma indice non salvato: \(error.localizedDescription)"; return false }
     }
 
+    enum PlaybackTarget {
+        case position(Double)
+        case reference(Double)
+        case bookmark(UUID)
+
+        func start(in session: AudioSession) -> Double? {
+            let time: Double
+            switch self {
+            case .position(let seconds):
+                return seconds.isFinite ? seconds : nil
+            case .reference(let seconds):
+                time = seconds
+            case .bookmark(let id):
+                guard let bookmark = session.bookmarks?.first(where: { $0.id == id && $0.isValid }) else { return nil }
+                time = bookmark.seconds
+            }
+            return AudioReplay.referenceStart(at: time, duration: session.duration)
+        }
+    }
+
     func play(_ requested: AudioSession, at seconds: Double = 0) async {
-        guard !closed, !suspended, !transitioning, seconds.isFinite else { return }
+        await play(requested, from: .position(seconds))
+    }
+
+    func play(_ requested: AudioSession, from target: PlaybackTarget) async {
+        guard !closed, !suspended, !transitioning else { return }
         guard compressionTask == nil, compressingSessionID == nil else { error = "Attendi o metti in pausa la compressione prima dell’ascolto."; return }
         guard !recording else { error = "Metti in pausa la registrazione prima di riprodurre."; return }
         // An ink tap can pass the snapshot from before pause, missing the last
@@ -342,6 +366,10 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
               session.trashedAt == nil else {
             error = "La registrazione non è disponibile. Controlla il cestino audio."; return
         }
+        guard let seconds = target.start(in: session) else {
+            error = "Questo punto di ascolto non è disponibile nella registrazione."
+            return
+        }
         guard let index = session.segments.firstIndex(where: { $0.duration > 0 && seconds < $0.start + $0.duration }) else {
             if playingSessionID == session.id { stopPlayback(); playback = session.duration }
             if session.duration <= 0 { error = "Questa registrazione non contiene audio riproducibile." }
@@ -349,6 +377,7 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         }
         let offset = max(0, seconds - session.segments[index].start)
         if playingSessionID == session.id, playingIndex == index, let player, player.isPlaying {
+            error = nil
             player.currentTime = offset
             playback = session.segments[index].start + offset
             return
@@ -410,9 +439,7 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         guard var value = entry, value.trashedAt == nil, (value.bookmarks?.count ?? 0) < 1000 else { return }
         let seconds: Double
         if playingSessionID == id {
-            if let player, value.segments.indices.contains(playingIndex) {
-                seconds = value.segments[playingIndex].start + player.currentTime
-            } else { seconds = playback }
+            seconds = currentPlaybackPosition(in: value)
         } else if active?.id == id {
             seconds = recordingAnchor?.1 ?? elapsed
             if recording, let last = value.segments.indices.last {
@@ -472,16 +499,23 @@ final class AudioController: NSObject, AVAudioRecorderDelegate, AVAudioPlayerDel
         releaseAudio()
     }
 
+    // The displayed clock updates every half second. At 2× it can be almost
+    // a second behind, enough for Next to select the point we just passed.
+    private func currentPlaybackPosition(in session: AudioSession) -> Double {
+        guard let player, session.segments.indices.contains(playingIndex) else { return playback }
+        return session.segments[playingIndex].start + player.currentTime
+    }
+
     func skipPlayback(by seconds: Double) async {
         guard seconds.isFinite, let id = playingSessionID, let session = sessions.first(where: { $0.id == id }) else { return }
-        let target = min(session.duration, max(0, playback + seconds))
+        let target = min(session.duration, max(0, currentPlaybackPosition(in: session) + seconds))
         if target >= session.duration { stopPlayback(); playback = session.duration }
         else { await play(session, at: target) }
     }
 
     func skipToKeyPoint(_ direction: Int) async {
         guard let id = playingSessionID, let session = sessions.first(where: { $0.id == id }),
-              let target = AudioReplay.keyPoint(direction, from: playback, session: session) else { return }
+              let target = AudioReplay.keyPoint(direction, from: currentPlaybackPosition(in: session), session: session) else { return }
         await play(session, at: target)
     }
 

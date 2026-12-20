@@ -19,7 +19,7 @@ struct TranscriptReader: View {
                             Text("Capitoli ogni 5 minuti e nei punti segnati da te. Nessuna frase viene riassunta o eliminata.").font(.caption).foregroundStyle(.secondary)
                             ForEach(TranscriptChapters.make(session: session)) { chapter in
                                 VStack(alignment: .leading, spacing: 12) {
-                                    Button { Task { await audio.play(session, at: chapter.start) } } label: { Label(chapter.title, systemImage: "play.circle").font(.headline) }.disabled(audio.recording)
+                                    Button { Task { await audio.play(session, from: .reference(chapter.start)) } } label: { Label(chapter.title, systemImage: "play.circle").font(.headline) }.disabled(audio.recording)
                                     ForEach(chapter.minutes) { minute in Text("[\(TranscriptText.clock(minute.start))] \(minute.text)").textSelection(.enabled) }
                                     if chapter.minutes.isEmpty { Text("Nessun testo riconosciuto in questo intervallo.").font(.caption).foregroundStyle(.secondary) }
                                 }

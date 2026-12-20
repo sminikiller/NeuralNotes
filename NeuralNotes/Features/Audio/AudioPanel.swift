@@ -173,7 +173,7 @@ struct AudioPanel: View {
                 ForEach(page.anchors) { anchor in
                     Button("Appunto a \(clock(anchor.seconds))", systemImage: "waveform") {
                         if let session = audio.sessions.first(where: { $0.id == anchor.audioSessionID }) {
-                            Task { await audio.play(session, at: anchor.seconds) }
+                            Task { await audio.play(session, from: .reference(anchor.seconds)) }
                         }
                     }
                 }
@@ -248,11 +248,11 @@ struct AudioPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text(session.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
                 if let match {
-                    if match.seconds < session.duration {
+                    if let start = AudioReplay.referenceStart(at: match.seconds, duration: session.duration) {
                         Button {
-                            Task { await audio.play(session, at: match.seconds) }
+                            Task { await audio.play(session, from: .reference(match.seconds)) }
                         } label: {
-                            Label("Ascolta da \(clock(match.seconds))", systemImage: "play.circle")
+                            Label("Ascolta da \(clock(start))", systemImage: "play.circle")
                         }
                         .disabled(audio.recording || audio.transitioning || audio.compressingSessionID != nil)
                         .accessibilityIdentifier("audioMatch-\(session.id)")
@@ -299,9 +299,27 @@ struct AudioPanel: View {
                 .accessibilityIdentifier("audioBookmark-\(session.id)")
                 .disabled(!audio.canEditBookmarks(session.id))
         }
+        let duration = session.duration
         ForEach(session.bookmarks ?? []) { bookmark in
+            let start = AudioReplay.referenceStart(at: bookmark.seconds, duration: duration)
             HStack {
-                Button("\(clock(bookmark.seconds)) · \(bookmark.title)", systemImage: "bookmark.fill") { Task { await audio.play(session, at: bookmark.seconds) } }.buttonStyle(.borderless)
+                Button {
+                    Task { await audio.play(session, from: .bookmark(bookmark.id)) }
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(clock(bookmark.seconds)) · \(bookmark.title)")
+                            if let start, start < bookmark.seconds {
+                                Text("Riascolta da \(clock(start))").font(.caption)
+                            }
+                        }
+                    } icon: { Image(systemName: "bookmark.fill") }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("\(clock(bookmark.seconds)) · \(bookmark.title)")
+                .accessibilityHint(start.map { "Ascolta da \(clock($0))" } ?? "Audio non disponibile")
+                .accessibilityIdentifier("audioPlayBookmark-\(bookmark.id)")
+                .disabled(start == nil || audio.recording || audio.transitioning || audio.compressionTask != nil || audio.compressingSessionID != nil)
                 Spacer()
                 Button("Elimina segnalibro", systemImage: "xmark", role: .destructive) { Task { await audio.removeBookmark(bookmark, sessionID: session.id) } }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(!audio.canEditBookmarks(session.id))
             }

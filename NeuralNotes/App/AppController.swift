@@ -73,6 +73,9 @@ final class AppController {
                 var segment = AudioTimelineSegment(file: file, start: 0, hostStart: 0)
                 segment.duration = 90
                 session.segments = [segment]
+                if arguments.contains("--ui-audio-terminal-bookmark") {
+                    session.bookmarks = [AudioBookmark(title: "Conclusione", seconds: session.duration)]
+                }
                 session.transcript = [TranscriptSegment(start: 4, duration: 2, text: "Testo da esportare")]
                 var catalog = DocumentCatalog(); catalog.sessions = [session]
                 let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
