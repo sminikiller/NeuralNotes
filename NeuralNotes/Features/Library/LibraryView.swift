@@ -395,6 +395,8 @@ struct LibraryView: View {
 
     private func notebookLink(_ notebook: Notebook, compact: Bool) -> some View {
         let storage = NotebookCloudBadge.current(for: notebook.documentID)
+        let pinned = model.organization[notebook.id]?.pinned == true
+        let pinAction = pinned ? "Rimuovi da primo piano" : "Metti in primo piano"
         return NavigationLink(value: notebook.id) {
             Group {
                 if compact {
@@ -422,7 +424,9 @@ struct LibraryView: View {
         .contextMenu {
             Button("Modifica e rinomina", systemImage: "pencil") { sheet = .editNotebook(notebook) }
             Button("Tag e organizzazione", systemImage: "tag") { sheet = .organization(notebook) }
-            Button(model.organization[notebook.id]?.pinned == true ? "Rimuovi da primo piano" : "Metti in primo piano", systemImage: "pin") { Task { await model.togglePinned(notebook) } }
+            Button(pinAction, systemImage: pinned ? "pin.slash" : "pin") {
+                Task { await model.setPinned(!pinned, for: notebook) }
+            }
             Button("Copertina e fogli", systemImage: "paintpalette") { sheet = .cover(notebook) }
             Button("Spazio e recupero", systemImage: "externaldrive") { sheet = .storage(notebook) }
             Button(notebook.isFavorite ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti", systemImage: "star") { model.toggleFavorite(notebook) }
@@ -430,6 +434,10 @@ struct LibraryView: View {
             Button("Elimina", systemImage: "trash", role: .destructive) { pendingDeletion = notebook }
         }
         .accessibilityAction(named: "Rinomina") { sheet = .editNotebook(notebook) }
+        .accessibilityAction(named: "Tag e organizzazione") { sheet = .organization(notebook) }
+        .accessibilityAction(named: Text(pinAction)) {
+            Task { await model.setPinned(!pinned, for: notebook) }
+        }
         .accessibilityAction(named: Text(notebook.isFavorite ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti")) {
             model.toggleFavorite(notebook)
         }
@@ -442,6 +450,7 @@ struct LibraryView: View {
         if notebook.isFavorite { labels.append("Preferito") }
         if let organization = model.organization[notebook.id] {
             if organization.pinned { labels.append("In primo piano") }
+            if organization.inbox { labels.append("Inbox") }
             labels.append(contentsOf: organization.tags.prefix(3))
             if organization.tags.count > 3 {
                 let more = organization.tags.count - 3

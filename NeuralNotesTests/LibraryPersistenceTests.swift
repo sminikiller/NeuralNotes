@@ -395,6 +395,50 @@ final class LibraryPersistenceTests: XCTestCase {
         let invalid = await library.createQuickNote(title: "Non creare", initialText: String(repeating: "x", count: 100_001))
         XCTAssertNil(invalid); XCTAssertEqual(try repo.notebooks().count, 1)
     }
+    @MainActor func testPinBeforeLoadingOrganizationAndUnpinFromStaleWindowPreserveInboxAndTags() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try repository(at: root)
+        let first = LibraryViewModel(repository: repo), second = LibraryViewModel(repository: repo)
+        let created = await first.createQuickNote(title: "Lezioni")
+        let book = try XCTUnwrap(created)
+        let initial = try XCTUnwrap(first.organization[book.id])
+        var saved = initial
+        saved.tags = ["fisica"]
+        try await first.setOrganization(saved, replacing: initial, for: book)
+
+        // The context menu is already usable before the library has read all catalogs.
+        try second.reload()
+        XCTAssertNil(second.organization[book.id])
+        await second.setPinned(true, for: book)
+        XCTAssertNil(second.errorMessage)
+        saved.pinned = true
+        XCTAssertEqual(second.organization[book.id], saved)
+        second.scope = .inbox
+        XCTAssertEqual(second.visibleNotebooks.map(\.id), [book.id])
+        second.scope = .tag("fisica")
+        XCTAssertEqual(second.visibleNotebooks.map(\.id), [book.id])
+
+        // The other window edits the tags from its pre-pin snapshot.
+        let old = try XCTUnwrap(first.organization[book.id])
+        var edited = old
+        edited.tags = ["fisica", "onde"]
+        try await first.setOrganization(edited, replacing: old, for: book)
+        XCTAssertEqual(first.organization[book.id]?.pinned, true)
+        XCTAssertEqual(second.organization[book.id], saved)
+        await second.setPinned(false, for: book)
+        XCTAssertNil(second.errorMessage)
+        XCTAssertEqual(second.organization[book.id], edited)
+        let reopened = LibraryViewModel(repository: repo)
+        try reopened.reload()
+        await reopened.loadOrganization()
+        XCTAssertEqual(reopened.organization[book.id], edited)
+        reopened.query = "onde"
+        XCTAssertEqual(reopened.visibleNotebooks.map(\.id), [book.id])
+        reopened.scope = .pinned
+        XCTAssertTrue(reopened.visibleNotebooks.isEmpty)
+    }
+
     @MainActor func testQuickNoteInboxTagsAndPinnedOrderingSurviveLibraryRecreation() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -404,7 +448,9 @@ final class LibraryPersistenceTests: XCTestCase {
         XCTAssertEqual(library.scope, .inbox); XCTAssertEqual(library.visibleNotebooks.map(\.id), [quick.id])
         let other = try repo.createNotebook(title: "Altro", folderID: nil, cover: .midnight)
         var value = NotebookOrganization(); value.tags = ["esame"]; value.pinned = true; value.inbox = true
-        let saved = await library.setOrganization(value, for: quick); XCTAssertTrue(saved)
+        let original = try XCTUnwrap(library.organization[quick.id])
+        try await library.setOrganization(value, replacing: original, for: quick)
+        XCTAssertEqual(library.organization[quick.id], value)
         let reopened = LibraryViewModel(repository: repo); try reopened.reload(); await reopened.loadOrganization()
         reopened.scope = .all; XCTAssertEqual(reopened.visibleNotebooks.first?.id, quick.id)
         reopened.scope = .tag("esame"); XCTAssertEqual(reopened.visibleNotebooks.map(\.id), [quick.id])

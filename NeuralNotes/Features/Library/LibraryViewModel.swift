@@ -301,20 +301,31 @@ final class LibraryViewModel {
         var values = organization.filter { live.contains($0.key) }
         for book in books {
             guard !Task.isCancelled else { return }
-            if let workspace = try? workspace(book), let catalog = try? await workspace.catalog() { values[book.id] = catalog.organization ?? NotebookOrganization() }
+            if let value = try? await workspace(book).notebookOrganization() { values[book.id] = value }
         }
-        guard !Task.isCancelled else { return }; organization = values
+        // A pin or a save can finish while this pass is reading other notebooks.
+        guard !Task.isCancelled, books == notebooks else { return }
+        organization = values
     }
-    func setOrganization(_ value: NotebookOrganization, for book: Notebook) async -> Bool {
+
+    private func didSaveOrganization(_ saved: NotebookOrganization, for book: Notebook) throws {
+        try repository.touchNotebook(id: book.id)
+        organization[book.id] = saved
+        try reload()
+    }
+
+    func setOrganization(_ draft: NotebookOrganization, replacing original: NotebookOrganization, for book: Notebook) async throws {
+        let saved = try await workspace(book).setOrganization(draft, replacing: original)
+        try didSaveOrganization(saved, for: book)
+    }
+
+    func setPinned(_ pinned: Bool, for book: Notebook) async {
         do {
-            try await workspace(book).setOrganization(value); organization[book.id] = value
-            try repository.touchNotebook(id: book.id); try reload(); return true
-        } catch { errorMessage = error.localizedDescription; return false }
+            let saved = try await workspace(book).setPinned(pinned)
+            try didSaveOrganization(saved, for: book)
+        } catch { errorMessage = error.localizedDescription }
     }
-    func togglePinned(_ book: Notebook) async {
-        var value = organization[book.id] ?? NotebookOrganization(); value.pinned.toggle()
-        _ = await setOrganization(value, for: book)
-    }
+
     func createQuickNote(title: String? = nil, initialText: String? = nil) async -> Notebook? {
         do {
             guard (initialText?.count ?? 0) <= 100_000 else { throw WorkspaceFailure.oversizedImport }

@@ -241,6 +241,78 @@ final class LibraryLifecycleUITests: XCTestCase {
     }
 
     @MainActor
+    func testTagOverflowIsVisibleAndPinningKeepsInboxAndTagsAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage"]
+        app.launch()
+        let create = app.buttons["newNotebookButton"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        let name = app.textFields["notebookNameField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Meccanica")
+        app.buttons["saveNotebookButton"].tap()
+        let book = app.buttons.matching(NSPredicate(format: "label == %@", "Meccanica")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 8))
+        let identifier = book.identifier
+        XCTAssertTrue(identifier.hasPrefix("notebook-"))
+        book.press(forDuration: 1)
+        let organize = app.buttons["Tag e organizzazione"].firstMatch
+        XCTAssertTrue(organize.waitForExistence(timeout: 5))
+        organize.tap()
+
+        let inbox = app.switches["organizationInbox"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 8))
+        inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let tags = app.descendants(matching: .any).matching(identifier: "organizationTags").firstMatch
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        tags.tap()
+        tags.typeText("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u")
+        let warning = app.descendants(matching: .any).matching(identifier: "organizationTagLimit").firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        let save = app.buttons["saveOrganizationButton"]
+        XCTAssertTrue(save.exists)
+        XCTAssertFalse(save.isEnabled)
+        let invalid = XCTAttachment(screenshot: app.screenshot())
+        invalid.name = "library-tag-limit"
+        invalid.lifetime = .keepAlways
+        add(invalid)
+        tags.typeText(XCUIKeyboardKey.delete.rawValue)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)], timeout: 5)
+        XCTAssertFalse(warning.exists)
+        save.tap()
+
+        func expectStatus(_ status: String) {
+            let item = app.buttons[identifier]
+            XCTAssertTrue(item.waitForExistence(timeout: 10))
+            let expected = NSPredicate(format: "value == %@", status)
+            wait(for: [XCTNSPredicateExpectation(predicate: expected, object: item)], timeout: 8)
+        }
+        let status = "Inbox, a, b, c, Altri 17 tag, Solo sull’iPad"
+        expectStatus(status)
+        book.press(forDuration: 1)
+        let pin = app.buttons["Metti in primo piano"].firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        pin.tap()
+        expectStatus("In primo piano, " + status)
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        expectStatus("In primo piano, " + status)
+        let saved = XCTAttachment(screenshot: app.screenshot())
+        saved.name = "library-tags-pinned-after-relaunch"
+        saved.lifetime = .keepAlways
+        add(saved)
+        app.buttons[identifier].press(forDuration: 1)
+        let unpin = app.buttons["Rimuovi da primo piano"].firstMatch
+        XCTAssertTrue(unpin.waitForExistence(timeout: 5))
+        unpin.tap()
+        expectStatus(status)
+    }
+
+    @MainActor
     func testLastEditedPageCoverChoicePersistsThroughProcessRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

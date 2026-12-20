@@ -49,6 +49,68 @@ final class DocumentWorkspaceTests: XCTestCase {
         let remaining = try await workspace.catalog().glossary; XCTAssertTrue(remaining?.isEmpty == true)
         let pages = try await workspace.pages(); XCTAssertEqual(page.id, pages.first?.id)
     }
+    func testTagLimitRejectsOverflowWithoutDroppingTheLastTagOrRewritingTheCatalog() async throws {
+        let (root, _, _, workspace) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let tags = (1...20).map { "lezione\($0)" }
+        var original = NotebookOrganization()
+        original.tags = NotebookOrganization.tags(from: (tags + [" LEZIONE1 "]).joined(separator: ","))
+        XCTAssertEqual(original.tags, tags)
+        try await workspace.setOrganization(original)
+        let file = workspace.package.appendingPathComponent("catalog.json")
+        let before = try Data(contentsOf: file)
+        var draft = original
+        draft.tags = NotebookOrganization.tags(from: (tags + ["esame"]).joined(separator: ","))
+        XCTAssertEqual(draft.tags, tags + ["esame"])
+        XCTAssertFalse(draft.isValid)
+        do {
+            try await workspace.setOrganization(draft, replacing: original)
+            XCTFail("Silently trimmed the last tag")
+        } catch LibraryFailure.invalidName { }
+        XCTAssertEqual(try Data(contentsOf: file), before)
+    }
+
+    func testOrganizationMergesIndependentWindowEditsAndRejectsConflictingTagsAtomically() async throws {
+        let (root, _, _, workspace) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let page = try await workspace.addPage()
+        var initial = NotebookOrganization()
+        initial.tags = ["corso"]
+        try await workspace.setOrganization(initial)
+        var first = initial
+        first.tags = ["esame"]
+        try await workspace.setOrganization(first, replacing: initial)
+        let pinned = try await workspace.setPinned(true)
+        XCTAssertTrue(pinned.pinned)
+        XCTAssertEqual(pinned.tags, ["esame"])
+
+        var second = initial
+        second.inbox = true
+        let merged = try await workspace.setOrganization(second, replacing: initial)
+        XCTAssertTrue(merged.pinned)
+        XCTAssertTrue(merged.inbox)
+        XCTAssertEqual(merged.tags, ["esame"])
+
+        let file = workspace.package.appendingPathComponent("catalog.json")
+        let before = try Data(contentsOf: file)
+        var stale = second
+        stale.tags = ["laboratorio"]
+        stale.inbox = false
+        do {
+            try await workspace.setOrganization(stale, replacing: second)
+            XCTFail("Overwrote tags already changed in another window")
+        } catch let conflict as NotebookOrganization.TagConflict {
+            XCTAssertEqual(conflict.current, ["esame"])
+            second.tags = conflict.current
+        }
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        let confirmed = try await workspace.setOrganization(stale, replacing: second)
+        XCTAssertTrue(confirmed.pinned)
+        XCTAssertFalse(confirmed.inbox)
+        XCTAssertEqual(confirmed.tags, ["laboratorio"])
+        let pages = try await workspace.pages()
+        XCTAssertEqual(pages.map(\.id), [page.id])
+        XCTAssertNoThrow(try NativePackageInspector.inspect(workspace.package))
+    }
+
     func testOrganizationTravelsWithNativeNotebookAndValidatesTags() async throws {
         let (root, _, _, workspace) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         _ = try await workspace.addPage()
