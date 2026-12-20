@@ -23,9 +23,33 @@ final class PDFStudyUITests: XCTestCase {
         side.tap()
         let counter = app.buttons["studyPageCounter"]
         XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        XCTAssertEqual(counter.label, "Vai alla pagina del PDF")
+        XCTAssertNotEqual(counter.label, notebook.label)
         counter.tap()
         let input = app.textFields["studyPageNumber"], jump = app.buttons["studyPageJump"]
+        let previous = app.buttons["studyPagePrevious"], next = app.buttons["studyPageNext"]
+        @MainActor func expectStep(_ page: Int) {
+            let atPage = NSPredicate(format: "identifier == %@ AND label == %@", "studyPagePosition", "Pagina \(page) di 6")
+            XCTAssertTrue(app.staticTexts.matching(atPage).firstMatch.waitForExistence(timeout: 10))
+            XCTAssertEqual(previous.isEnabled, page > 1)
+            XCTAssertEqual(next.isEnabled, page < 6)
+            XCTAssertFalse(jump.isEnabled, "An old number must not survive a relative step")
+        }
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        XCTAssertEqual(input.label, "Numero di pagina del PDF")
+        XCTAssertEqual(previous.label, "Pagina precedente del PDF")
+        XCTAssertEqual(next.label, "Pagina successiva del PDF")
+        expectStep(1)
+        input.tap(); input.typeText("5")
+        XCTAssertTrue(jump.isEnabled)
+        next.tap(); expectStep(2)
+        XCTAssertNotEqual(input.value as? String, "5")
+        let controls = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        controls.name = "study-reader-cleared-draft"; controls.lifetime = .keepAlways; add(controls)
+        input.tap(); input.typeText("6")
+        XCTAssertTrue(jump.isEnabled)
+        previous.tap(); expectStep(1)
+        XCTAssertNotEqual(input.value as? String, "6")
         input.tap(); input.typeText("4")
         XCTAssertTrue(jump.isEnabled); jump.tap()
         let atFour = NSPredicate(format: "exists == true AND value == %@", "4 di 6")

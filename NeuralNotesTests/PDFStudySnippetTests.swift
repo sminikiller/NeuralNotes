@@ -328,6 +328,101 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(saved, visible)
     }
 
+    @MainActor func testSidebarManualNavigationWinsWhilePDFKitFindsTextAndKeepsMatchesUsable() async throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).pdfData { output in
+            for index in 0..<8 {
+                output.beginPage()
+                let label = index == 6 ? "Termine unico" : "Pagina \(index + 1)"
+                (label as NSString).draw(at: CGPoint(x: 34, y: 92), withAttributes: [.font: UIFont.systemFont(ofSize: 20)])
+            }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        let view = ConceptPDFView(frame: CGRect(x: 0, y: 0, width: 400, height: 510))
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        let controller = PDFStudyController()
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        controller.preparedExternal = (url, document)
+        controller.attach(view)
+        defer { controller.detach() }
+        controller.load(file: url.absoluteString, package: url.deletingLastPathComponent(), index: 0, external: url)
+        view.scaleFactor = 1
+        view.setNeedsLayout(); view.layoutIfNeeded()
+        let hit = try XCTUnwrap(document.page(at: 6))
+        var saved: Int?
+        controller.didReadPage = { _, index in saved = index }
+        @MainActor func finishSearch() async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while controller.finding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(controller.finding)
+            XCTAssertEqual(controller.matches.count, 1)
+            XCTAssertEqual(view.highlightedSelections?.count, 1)
+            XCTAssertTrue(controller.matches.first?.pages.first === hit)
+        }
+
+        // Return and an explicit page choice in the same main actor turn.
+        controller.submitSearch("Termine")
+        controller.go(to: 1)
+        try await finishSearch()
+        controller.capturePosition()
+        XCTAssertEqual(controller.currentIndex, 1)
+        XCTAssertEqual(saved, 1)
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertNil(view.currentSelection)
+        controller.showMatch(.next)
+        XCTAssertEqual(controller.currentIndex, 6)
+        XCTAssertTrue(view.currentSelection?.pages.first === hit)
+        controller.go(to: 6)
+        XCTAssertEqual(controller.matchIndex, 0)
+        XCTAssertTrue(view.currentSelection?.pages.first === hit)
+        controller.go(to: 2)
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertNil(view.currentSelection)
+        XCTAssertFalse(controller.hasSelection)
+        XCTAssertEqual(controller.matches.count, 1)
+
+        // Invalid navigation cannot cancel a valid request.
+        controller.submitSearch("unico")
+        controller.go(to: document.pageCount)
+        try await finishSearch()
+        XCTAssertEqual(controller.matchIndex, 0)
+        XCTAssertTrue(view.currentSelection?.pages.first === hit)
+
+        // Manual selection on the requested page belongs to the reader.
+        let other = try XCTUnwrap(document.page(at: 1))
+        view.currentSelection = try XCTUnwrap(other.selection(for: NSRange(location: 0, length: 6)))
+        controller.go(to: 1)
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertEqual(view.currentSelection?.string, "Pagina")
+
+        // Native PDF outlines use their own point and zoom, without a slide conversion.
+        let outlinePage = try XCTUnwrap(document.page(at: 3))
+        controller.submitSearch("Termine")
+        controller.openOutline(PDFDestination(page: outlinePage, at: CGPoint(x: 0, y: 590)))
+        try await finishSearch()
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertFalse(view.currentSelection?.pages.first === hit)
+
+        // PowerPoint page commands and the thumb also supersede a pending Return.
+        let position = StudySlideScrollPosition()
+        view.slideScroll = position
+        position.bind(to: view)
+        controller.submitSearch("unico")
+        controller.openOutline(PDFDestination(page: other, at: .zero))
+        try await finishSearch()
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertEqual(controller.currentIndex, 1)
+        controller.submitSearch("Termine")
+        controller.seekSlide(to: 0, in: position)
+        try await finishSearch()
+        controller.capturePosition()
+        XCTAssertNil(controller.matchIndex)
+        XCTAssertEqual(controller.currentIndex, 0)
+        controller.showMatch(.previous)
+        XCTAssertEqual(controller.currentIndex, 6)
+        XCTAssertTrue(view.currentSelection?.pages.first === hit)
+    }
+
     @MainActor func testSideSearchTracksThePageNotTheMatchNumberAndReleasesItOnScroll() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
         defer { try? FileManager.default.removeItem(at: url) }

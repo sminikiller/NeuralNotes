@@ -162,9 +162,28 @@ final class PDFStudyController: NSObject {
         if jump != nil { clearJump() }
         recordPage(document.index(for: page))
     }
+    // A user jump supersedes Return's pending automatic navigation. Keep
+    // PDFKit scanning so Previous/Next and all highlights still work.
+    private func userChose(_ page: PDFPage) {
+        selectFirstWhenReady = false
+        if let matchIndex, matches.indices.contains(matchIndex),
+           !matches[matchIndex].pages.contains(where: { $0 === page }) {
+            clearSearchSelection()
+        }
+    }
     func go(to index: Int) {
         guard index >= 0, index < pageCount, let page = view?.document?.page(at: index) else { return }
+        userChose(page)
         navigate(to: page, index: index)
+    }
+    private func restorePage(at index: Int) {
+        // A delayed first layout is not a user action.
+        guard let page = view?.document?.page(at: index) else { return }
+        navigate(to: page, index: index)
+    }
+    func seekSlide(to fraction: CGFloat, in scroll: StudySlideScrollPosition) {
+        selectFirstWhenReady = false
+        scroll.seek(to: fraction)
     }
     func openOutline(_ destination: PDFDestination) {
         guard let view, let document = view.document, let page = destination.page, page.document === document else { return }
@@ -173,6 +192,8 @@ final class PDFStudyController: NSObject {
             go(to: document.index(for: page))
         } else {
             // Real PDFs can specify a zoom and a point partway down the page.
+            userChose(page)
+            (view as? ConceptPDFView)?.onReadyForNavigation = nil
             clearJump()
             view.go(to: destination)
         }
@@ -387,13 +408,17 @@ final class PDFStudyController: NSObject {
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidFindMatch, object: nil)
         NotificationCenter.default.removeObserver(self, name: .PDFDocumentDidEndFind, object: nil)
         searchedDocument?.cancelFindString()
+        clearSearchSelection()
+        moreMatches = false
+        searchedDocument = nil; finding = false; matches = []; view?.highlightedSelections = nil
+    }
+    private func clearSearchSelection() {
         // A manual selection may have replaced the last navigated result.
         if let searchSelection, view?.currentSelection === searchSelection {
             view?.currentSelection = nil
             hasSelection = false
         }
-        searchSelection = nil; matchIndex = nil; moreMatches = false
-        searchedDocument = nil; finding = false; matches = []; view?.highlightedSelections = nil
+        searchSelection = nil; matchIndex = nil
     }
     func search(_ query: String) {
         let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
@@ -519,11 +544,11 @@ final class PDFStudyController: NSObject {
             let destination = currentIndex
             reader.onReadyForNavigation = { [weak self, weak reader] in
                 guard let self, let reader, self.view === reader else { return }
-                self.go(to: destination)
+                self.restorePage(at: destination)
             }
             reader.setNeedsLayout()
         } else if currentIndex > 0 || (view is ConceptPDFView && pageCount > 0) {
-            go(to: currentIndex)
+            restorePage(at: currentIndex)
         }
         scheduleSearch()
     }
@@ -696,14 +721,15 @@ private struct StudySlideScrubber: View {
                 .onChanged { gesture in
                     let start = dragStart ?? progress
                     dragStart = start
-                    scroll.seek(to: start + gesture.translation.height / travel)
+                    controller.seekSlide(to: start + gesture.translation.height / travel, in: scroll)
                 }
                 .onEnded { gesture in
                     if let dragStart {
-                        scroll.seek(to: dragStart + gesture.translation.height / travel)
+                        controller.seekSlide(to: dragStart + gesture.translation.height / travel, in: scroll)
                         self.dragStart = nil
                     }
                 })
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Scorri le slide")
             .accessibilityIdentifier("studySlideScrubber")
             .accessibilityValue("\(controller.currentIndex + 1) di \(controller.pageCount)")
@@ -735,9 +761,15 @@ private struct StudyPageCounter: View {
     @State private var field = ""
     private var page: Int { controller.currentIndex + 1 }
     private var count: Int { controller.pageCount }
-    private var destination: Int? {
-        guard let value = Int(field), value > 0, value <= count else { return nil }
-        return value - 1
+    private var destination: Int? { PageScrubberPosition.pageNumber(field, count: count) }
+    private var previousLabel: String { slides ? "Slide precedente" : "Pagina precedente del PDF" }
+    private var nextLabel: String { slides ? "Slide successiva" : "Pagina successiva del PDF" }
+    private func step(by offset: Int) {
+        let target = controller.currentIndex + offset
+        guard (0..<count).contains(target) else { return }
+        // A step commits immediately. Return must not also commit an older draft.
+        field = ""
+        controller.go(to: target)
     }
     private func jump() {
         guard let destination else { return }
@@ -755,21 +787,31 @@ private struct StudyPageCounter: View {
                 .frame(minWidth: 44, maxWidth: 78, minHeight: 44).contentShape(Rectangle())
         }
         .disabled(count == 0)
-        .accessibilityLabel(slides ? "Vai alla slide" : "Vai alla pagina")
-        .accessibilityValue("\(page) di \(count)").accessibilityIdentifier("studyPageCounter")
+        .accessibilityLabel(slides ? "Vai alla slide" : "Vai alla pagina del PDF")
+        .accessibilityValue(count > 0 ? "\(page) di \(count)" : "Caricamento")
+        .accessibilityIdentifier("studyPageCounter")
+        .accessibilityActions {
+            if page > 1 { Button(previousLabel) { step(by: -1) } }
+            if page < count { Button(nextLabel) { step(by: 1) } }
+        }
         .popover(isPresented: $showing) {
             VStack(spacing: 10) {
                 Text(slides ? "Slide \(page) di \(count)" : "Pagina \(page) di \(count)").font(.headline)
+                    .accessibilityIdentifier("studyPagePosition")
                 HStack(spacing: 6) {
-                    Button { controller.go(to: page - 2) } label: {
-                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.disabled(page <= 1).accessibilityLabel(slides ? "Slide precedente" : "Pagina precedente")
+                    Button { step(by: -1) } label: {
+                        Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.disabled(page <= 1).accessibilityLabel(previousLabel)
+                        .accessibilityIdentifier("studyPagePrevious")
                     TextField("1–\(count)", text: $field).keyboardType(.numberPad)
                         .multilineTextAlignment(.center).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel(slides ? "Numero della slide" : "Numero di pagina del PDF")
+                        .accessibilityHint("Da 1 a \(count)")
                         .accessibilityIdentifier("studyPageNumber").onSubmit { jump() }
-                    Button { controller.go(to: page) } label: {
-                        Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.disabled(page >= count).accessibilityLabel(slides ? "Slide successiva" : "Pagina successiva")
+                    Button { step(by: 1) } label: {
+                        Image(systemName: "chevron.forward").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.disabled(page >= count).accessibilityLabel(nextLabel)
+                        .accessibilityIdentifier("studyPageNext")
                 }
                 Button("Vai", action: jump).buttonStyle(.borderedProminent)
                     .disabled(destination == nil).accessibilityIdentifier("studyPageJump")
