@@ -879,7 +879,9 @@ struct PDFStudyPanel: View {
     @State private var conceptMode = false
     @State private var clipping = false
     @State private var searching = false
-    @State private var inserting = false
+    @State private var insertion: Task<Void, Never>?
+    @State private var insertionID: UUID?
+    private var inserting: Bool { insertionID != nil }
     @State private var research: PDFResearchTerm?
     @State private var error: String?
     private static let presentationTypes = ["ppt", "pptx"].compactMap { UTType(filenameExtension: $0) }
@@ -928,13 +930,23 @@ struct PDFStudyPanel: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { controller.capturePosition(); positionWriter.flush() }
         }
-        .onDisappear { opening = nil; releaseReference() }
+        .onDisappear { cancelSnippet(); opening = nil; releaseReference() }
     }
     private var toolHeader: some View {
         HStack(spacing: 8) {
             if inserting {
                 ProgressView().controlSize(.small)
-                Text("Inserisco il ritaglio…")
+                Text("Inserisco il ritaglio…").lineLimit(1).minimumScaleFactor(0.8)
+                    .task(id: insertionID) {
+                        guard let id = insertionID else { return }
+                        do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                        guard insertionID == id else { return }
+                        cancelSnippet()
+                        error = "Il ritaglio ha richiesto troppo tempo. Riprova quando la pagina è visibile."
+                    }
+                Spacer(minLength: 0)
+                Button("Annulla") { cancelSnippet() }
+                    .frame(minHeight: 44).accessibilityIdentifier("studyCancelInsertion")
             } else {
                 Image(systemName: clipping ? "crop" : "sparkle.magnifyingglass")
                 Text(clipping ? (showingSlides ? "Trascina sulla slide" : "Trascina sul PDF") : "Cerchia con Pencil")
@@ -1081,20 +1093,31 @@ struct PDFStudyPanel: View {
               let page = model.pages.first(where: { $0.id == id && $0.pdfFile == selectedFile }) else { return }
         Task { await model.select(page) }
     }
+    private func cancelSnippet() {
+        insertion?.cancel()
+        insertion = nil
+        insertionID = nil
+    }
     private func insertSnippet(_ request: PDFSnippetRequest) {
         clipping = false
         guard !inserting else { return }
         let destination = model.page?.id, owner = model.drawingLayerID
-        inserting = true
-        Task {
-            defer { inserting = false }
+        let id = UUID()
+        insertionID = id
+        insertion = Task {
+            defer {
+                if insertionID == id { insertion = nil; insertionID = nil }
+            }
             do {
                 guard model.page?.id == destination, model.drawingLayerID == owner else { throw CocoaError(.userCancelled) }
                 try await model.insertPDFSnippet(request)
             } catch CocoaError.userCancelled {
+                guard !Task.isCancelled, insertionID == id else { return }
                 self.error = "Il foglio o il livello non è più disponibile per l’inserimento. Riprova il ritaglio quando hai finito di scrivere."
             } catch is CancellationError { }
-            catch { self.error = error.localizedDescription }
+            catch {
+                if !Task.isCancelled, insertionID == id { self.error = error.localizedDescription }
+            }
         }
     }
     private func insertExcerpt() {

@@ -55,6 +55,58 @@ final class PDFPerformanceUITests: XCTestCase {
         let undone = try await waitForPixels(inkArea, app: app) { $0.black <= beforeInk.black + 10 }
         XCTAssertLessThanOrEqual(undone.black, beforeInk.black + 10)
     }
+    @MainActor func testClipFromScrolledFourthPagePastesVisiblePixelsAndCanUndoAndRepeat() async throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-pdf-fixture", "--ui-pdf-snippet-pixels", "--ui-light"]
+        app.launch()
+        let book = app.buttons.matching(NSPredicate(format: "label == %@", "PDF performance test")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        book.tap()
+        app.buttons["openEditorButton"].tap()
+        let side = app.buttons["editorSidePDF"]
+        XCTAssertTrue(side.waitForExistence(timeout: 10))
+        side.tap()
+        let counter = app.buttons["studyPageCounter"]
+        XCTAssertTrue(counter.waitForExistence(timeout: 10))
+        counter.tap()
+        let input = app.textFields["studyPageNumber"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("4")
+        app.buttons["studyPageJump"].tap()
+        let onFourth = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "4 di 6"), object: counter)
+        await fulfillment(of: [onFourth], timeout: 10)
+        let pdf = app.descendants(matching: .any)["studyPDFView"].firstMatch
+        XCTAssertTrue(pdf.waitForExistence(timeout: 5))
+        let area = pdf.frame
+        let notes = CGRect(x: 12, y: area.midY - 110, width: area.minX - 24, height: 220)
+        let source = try await waitForPixels(area.insetBy(dx: 20, dy: area.height * 0.4), app: app) { $0.yellow > 1500 }
+        XCTAssertGreaterThan(source.yellow, 1500)
+        let original = try pixels(notes, app: app)
+        for attempt in 1...2 {
+            let clip = app.buttons["studyPDFClip"]
+            XCTAssertTrue(clip.waitForExistence(timeout: 5))
+            clip.tap()
+            let crop = app.descendants(matching: .any)["studyPDFCropOverlay"].firstMatch
+            XCTAssertTrue(crop.waitForExistence(timeout: 5))
+            crop.coordinate(withNormalizedOffset: .init(dx: 0.15, dy: 0.42)).press(forDuration: 0.1,
+                thenDragTo: crop.coordinate(withNormalizedOffset: .init(dx: 0.85, dy: 0.58)))
+            XCTAssertTrue(clip.waitForExistence(timeout: 8), "The reader must return without a stuck insertion")
+            XCTAssertEqual(counter.value as? String, "4 di 6")
+            let inserted = try await waitForPixels(notes, app: app) { $0.yellow > original.yellow + 1500 }
+            XCTAssertGreaterThan(inserted.yellow, original.yellow + 1500, "Verify actual page-four pixels, not just an enabled Undo button")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "snippet-fourth-page-\(attempt)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.buttons["quickUndo"].tap()
+            let removed = try await waitForPixels(notes, app: app) { $0.yellow <= original.yellow + 10 }
+            XCTAssertLessThanOrEqual(removed.yellow, original.yellow + 10)
+        }
+    }
+
     @MainActor private func settled(_ value: String, canvas: XCUIElement) async {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND isHittable == true", value), object: canvas)], timeout: 15)
     }

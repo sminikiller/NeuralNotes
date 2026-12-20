@@ -10,6 +10,15 @@ final class DocumentRenderCache {
     private let pdfs = NSCache<NSURL, PDFBox>()
     private let images = NSCache<NSURL, UIImage>()
     private let crops = NSCache<NSString, UIImage>()
+    private weak var latestSnippet: UIImage?
+
+    // The encoder already has the upright bitmap. Keep it in the existing
+    // cost-limited cache so the first frame need not decode the new PNG again.
+    func primeSnippet(_ bitmap: CGImage, at url: URL) {
+        let image = UIImage(cgImage: bitmap)
+        images.setObject(image, forKey: url as NSURL, cost: bitmap.bytesPerRow * bitmap.height)
+        latestSnippet = image
+    }
     private(set) var pdfOpens = 0
     init() { pdfs.countLimit = 6; images.totalCostLimit = 32 * 1024 * 1024; crops.totalCostLimit = 64 * 1024 * 1024; crops.countLimit = 12 }
     private final class PDFBox { let value: CGPDFDocument; init(_ value: CGPDFDocument) { self.value = value } }
@@ -43,6 +52,7 @@ final class DocumentRenderCache {
         guard pixels.isFinite, pixels > 0 else { return nil }
         let limit = [320, 640, 1024, 1536, 2048, 3072].first { CGFloat($0) >= pixels } ?? 3072
         let plain = edit.crop == .full && edit.perspective == nil && edit.quarterTurns == 0 && !edit.enhanced
+        if plain, let latestSnippet, images.object(forKey: url as NSURL) === latestSnippet { return latestSnippet }
         let suffix: String
         if plain { suffix = "plain" }
         else {

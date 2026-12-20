@@ -9,6 +9,11 @@ struct PDFSnippetRequest: Sendable {
     let index: Int
     let bounds: CGRect
     let pageSize: CGSize
+    enum Source: Sendable {
+        case file
+        case visible(PDFSnippetPixels?)
+    }
+    var source: Source = .file
 
     /// Convert PDFKit's page coordinates using the same crop/rotation transform
     /// as the notebook renderer. The region remains confined to the starting page.
@@ -27,39 +32,104 @@ struct PDFSnippetRequest: Sendable {
     }
 }
 
-/// Owns the PDF decoder off the UI thread, never reads an entire file into Data.
+/// The interactive reader supplies the pixels already displayed by PDFKit.
+/// A file request is only needed when there is no visible reader (e.g. export).
+/// The immutable bitmap can be shared with the PNG encoder and the display cache.
+struct PDFSnippetPixels: @unchecked Sendable {
+    let image: CGImage
+
+    static func scale(for size: CGSize, preferred: CGFloat) -> CGFloat? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              preferred.isFinite, preferred > 0 else { return nil }
+        let scale = min(preferred, 2048 / max(size.width, size.height),
+                        sqrt(2_000_000 / (size.width * size.height)))
+        return scale.isFinite && scale > 0 ? scale : nil
+    }
+
+    @MainActor static func capture(_ rect: CGRect, in viewport: UIScrollView) -> Self? {
+        let bounds = viewport.bounds
+        guard viewport.window != nil, !rect.isEmpty, !rect.isNull,
+              bounds.insetBy(dx: -0.5, dy: -0.5).contains(rect),
+              let scale = scale(for: rect.size, preferred: viewport.traitCollection.displayScale) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        format.preferredRange = .standard
+        var complete = false
+        // Capture just the scroll viewport. The document view can be thousands
+        // of pages tall, and the selection border is its sibling, outside it.
+        let result = UIGraphicsImageRenderer(size: rect.size, format: format).image { output in
+            output.cgContext.setFillColor(UIColor.white.cgColor)
+            output.cgContext.fill(CGRect(origin: .zero, size: rect.size))
+            output.cgContext.translateBy(x: -rect.minX, y: -rect.minY)
+            complete = viewport.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        guard complete, let image = result.cgImage else { return nil }
+        return Self(image: image)
+    }
+}
+
+enum PDFSnippetError: LocalizedError {
+    case unavailable
+    var errorDescription: String? {
+        "Il ritaglio non è ancora visibile per intero. Attendi che la pagina sia caricata e riprova."
+    }
+}
+
 actor PDFSnippetRenderer {
     static let shared = PDFSnippetRenderer()
+    struct Prepared: Sendable {
+        let pixels: PDFSnippetPixels
+        let png: Data
+    }
+
     func render(_ request: PDFSnippetRequest) throws -> Data {
-        let access = request.url.startAccessingSecurityScopedResource()
-        defer { if access { request.url.stopAccessingSecurityScopedResource() } }
+        try prepare(request).png
+    }
+
+    func prepare(_ request: PDFSnippetRequest) throws -> Prepared {
         try Task.checkCancellation()
         return try autoreleasepool {
-            let full = CGRect(origin: .zero, size: request.pageSize)
-            let box = request.bounds.intersection(full)
-            guard !box.isNull, box.width >= 3, box.height >= 3,
-                  box.width.isFinite, box.height.isFinite,
-                  let pdf = CGPDFDocument(request.url as CFURL), pdf.isUnlocked,
-                  request.index >= 0, request.index < pdf.numberOfPages,
-                  let page = pdf.page(at: request.index + 1) else { throw PDFImportFailure.unreadable }
-            let scale = min(2, 2048 / max(box.width, box.height))
-            let width = max(1, Int(ceil(box.width * scale))), height = max(1, Int(ceil(box.height * scale)))
-            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadTooLarge) }
-            context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-            context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: scale, y: -scale)
-            context.translateBy(x: -box.minX, y: -box.minY)
-            context.translateBy(x: 0, y: full.height); context.scaleBy(x: 1, y: -1)
-            context.concatenate(page.getDrawingTransform(.cropBox, rect: full, rotate: 0, preserveAspectRatio: true))
-            context.drawPDFPage(page)
+            let pixels: PDFSnippetPixels
+            switch request.source {
+            case .visible(let captured):
+                // Never fall back to decoding a second copy of a heavy document.
+                guard let captured else { throw PDFSnippetError.unavailable }
+                pixels = captured
+            case .file:
+                pixels = try renderFile(request)
+            }
             try Task.checkCancellation()
-            guard let image = context.makeImage() else { throw PDFImportFailure.unreadable }
             let data = NSMutableData()
             guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw PDFImportFailure.unreadable }
-            CGImageDestinationAddImage(output, image, nil)
+            CGImageDestinationAddImage(output, pixels.image, nil)
             guard CGImageDestinationFinalize(output) else { throw PDFImportFailure.unreadable }
-            return data as Data
+            try Task.checkCancellation()
+            return Prepared(pixels: pixels, png: data as Data)
         }
+    }
+
+    private func renderFile(_ request: PDFSnippetRequest) throws -> PDFSnippetPixels {
+        let access = request.url.startAccessingSecurityScopedResource()
+        defer { if access { request.url.stopAccessingSecurityScopedResource() } }
+        let full = CGRect(origin: .zero, size: request.pageSize)
+        let box = request.bounds.intersection(full)
+        guard !box.isNull, box.width >= 3, box.height >= 3,
+              let scale = PDFSnippetPixels.scale(for: box.size, preferred: 2),
+              let pdf = CGPDFDocument(request.url as CFURL), pdf.isUnlocked,
+              request.index >= 0, request.index < pdf.numberOfPages,
+              let page = pdf.page(at: request.index + 1) else { throw PDFImportFailure.unreadable }
+        let width = max(1, Int(ceil(box.width * scale))), height = max(1, Int(ceil(box.height * scale)))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileReadTooLarge) }
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.translateBy(x: 0, y: full.height); context.scaleBy(x: 1, y: -1)
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: full, rotate: 0, preserveAspectRatio: true))
+        context.drawPDFPage(page)
+        guard let image = context.makeImage() else { throw PDFImportFailure.unreadable }
+        return PDFSnippetPixels(image: image)
     }
 }
 
@@ -114,7 +184,9 @@ final class PDFSnippetOverlay: UIView {
               let document = pdfView.document, document === sourcePage.document else { reset(); return nil }
         // Keep the first corner in page space when the pane changes size.
         // Draw exactly the portion that can be imported, even across a page break.
-        let end = pdfView.convert(point, to: sourcePage)
+        let endPoint = CGPoint(x: min(pdfView.bounds.maxX, max(pdfView.bounds.minX, point.x)),
+                               y: min(pdfView.bounds.maxY, max(pdfView.bounds.minY, point.y)))
+        let end = pdfView.convert(endPoint, to: sourcePage)
         let rect = CGRect(origin: startOnPage, size: CGSize(width: end.x - startOnPage.x, height: end.y - startOnPage.y))
             .standardized.intersection(reference.getBoxRect(.cropBox))
         guard !rect.isEmpty else { border.path = nil; return nil }
@@ -122,9 +194,14 @@ final class PDFSnippetOverlay: UIView {
         border.path = UIBezierPath(rect: convert(preview, from: pdfView)).cgPath
         guard finish, preview.width >= 8, preview.height >= 8, let url = pdfView.snippetURL else { return preview }
         let index = document.index(for: sourcePage)
-        guard index != NSNotFound, let request = PDFSnippetRequest.make(url: url, index: index,
+        guard index != NSNotFound, var request = PDFSnippetRequest.make(url: url, index: index,
             page: reference, selection: rect) else { return preview }
-        pdfView.snippetMode = false; pdfView.onSnippet?(request)
+        pdfView.snippetMode = false
+        let pixels = StudySlideScrollPosition.scrollView(in: pdfView).flatMap { viewport in
+            PDFSnippetPixels.capture(viewport.convert(preview, from: pdfView), in: viewport)
+        }
+        request.source = .visible(pixels)
+        pdfView.onSnippet?(request)
         return preview
     }
 }
@@ -133,16 +210,21 @@ final class PDFSnippetOverlay: UIView {
 extension EditorViewModel {
     func insertPDFSnippet(_ request: PDFSnippetRequest) async throws {
         guard let destination = page?.id, readyForExcerpt else { throw CocoaError(.userCancelled) }
+        try Task.checkCancellation()
+        // Stop an idle indexing/backup pass before queuing the image write on
+        // the same workspace actor. A successful save schedules it again.
+        cancelMaintenance()
+        defer { if hasLease && !dirty && !saving { scheduleMaintenance() } }
         endTextEdit()
         let owner = drawingLayerID
-        let data = try await PDFSnippetRenderer.shared.render(request)
+        let prepared = try await PDFSnippetRenderer.shared.prepare(request)
         try Task.checkCancellation()
         guard page?.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
             throw CocoaError(.userCancelled)
         }
         // The renderer already produced an upright, bounded PNG. Importing it
         // as a camera photo would decode and encode those same pixels again.
-        let file = try await workspace.storeImage(data)
+        let file = try await workspace.storeImage(prepared.png)
         try Task.checkCancellation()
         guard let current = page, current.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
             throw CocoaError(.userCancelled)
@@ -154,6 +236,7 @@ extension EditorViewModel {
         let origin = excerptOrigin(size, in: area, on: current)
         var element = ImageElement(file: file, width: size.width, height: size.height)
         element.x = origin.x; element.y = origin.y
+        DocumentRenderCache.shared.primeSnippet(prepared.pixels.image, at: workspace.package.appendingPathComponent(file))
         chooseTool(.objects)
         addImage(element)
     }
@@ -192,9 +275,22 @@ extension EditorViewModel {
     // Keep repeated snippets apart without inspecting every stroke or changing
     // the zoom. Use the least obstructed position if the view is already full.
     private func excerptOrigin(_ size: CGSize, in area: CGRect, on page: PageSnapshot) -> CGPoint {
-        var obstacles = page.images.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        var frames: [CGRect] = []
+        for image in page.images {
+            let frame = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
+            if frame.intersects(area) { frames.append(frame) }
+        }
+        // Layout is only a placement hint. Avoid decoding megabytes of rich
+        // text on the main thread just to find a free position for a picture.
+        var textBudget = 128 * 1024
         for text in page.texts where text.y < area.maxY && text.x < area.maxX && text.x + text.width > area.minX {
-            obstacles.append(RichText.bounds(text, pageHeight: page.height))
+            let cost = max(2048, text.rtf?.count ?? text.text.utf8.count)
+            if cost <= textBudget {
+                textBudget -= cost
+                frames.append(RichText.bounds(text, pageHeight: page.height))
+            } else {
+                frames.append(CGRect(x: text.x, y: text.y, width: text.width, height: area.maxY - text.y))
+            }
         }
         let dx = max(0, area.width - size.width), dy = max(0, area.height - size.height)
         var best = area.origin, minimum = CGFloat.infinity
@@ -203,7 +299,7 @@ extension EditorViewModel {
                 let origin = CGPoint(x: area.minX + x * dx, y: area.minY + y * dy)
                 let frame = CGRect(origin: origin, size: size).insetBy(dx: -4, dy: -4)
                 var overlap: CGFloat = 0
-                for obstacle in obstacles where frame.intersects(obstacle) {
+                for obstacle in frames where frame.intersects(obstacle) {
                     let part = frame.intersection(obstacle)
                     overlap += part.width * part.height
                 }

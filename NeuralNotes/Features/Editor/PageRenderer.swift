@@ -188,8 +188,20 @@ enum PageRenderer {
 // Native ink and autosave metadata live outside the paper raster. Only fields
 // that can change the painted page should invalidate its retained pixels.
 extension PageSnapshot {
-    /// Only appended highlights can keep the earlier paper pixels. Undo,
-    /// restyling, page changes and moving any object require a full refresh.
+    /// A newly appended, unrotated image cannot change pixels outside its
+    /// frame. Undo, replacing images and layer changes still repaint fully.
+    func appendedPaperDamage(since previous: Self) -> CGRect? {
+        guard images.count == previous.images.count + 1 else { return addedWordDamage(since: previous) }
+        guard layers == nil, let image = images.last, (image.rotation ?? 0) == 0,
+              image.width.isFinite, image.height.isFinite, image.x.isFinite, image.y.isFinite,
+              image.width > 0, image.height > 0, images.starts(with: previous.images) else { return nil }
+        var original = self
+        original.images = previous.images
+        guard original.hasSamePaperContent(as: previous) else { return nil }
+        return CGRect(x: image.x, y: image.y, width: image.width, height: image.height).insetBy(dx: -2, dy: -2)
+    }
+
+    /// Restyling and removing marks both require a full refresh.
     func addedWordDamage(since previous: Self) -> CGRect? {
         // Both scanned photos and PDFs paint word highlights above the source
         // pixels. Redrawing the new rectangles restores the same stacking order.
@@ -253,7 +265,7 @@ final class PageSurfaceView: UIView {
     var page = PageSnapshot() {
         didSet {
             if oldValue.id != page.id { layer.contents = nil }
-            if let damage = page.addedWordDamage(since: oldValue) { setNeedsDisplay(damage) }
+            if let damage = page.appendedPaperDamage(since: oldValue) { setNeedsDisplay(damage) }
             else if !oldValue.hasSamePaperContent(as: page) { setNeedsDisplay() }
         }
     }

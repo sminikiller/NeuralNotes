@@ -63,7 +63,8 @@ extension EditorViewModel {
             cost: (before.drawing?.count ?? 0) + (after.drawing?.count ?? 0) + metadata * 2)
     }
 
-    func mutatePage(_ label: String, preservingRecognizedWords: Bool = false, _ action: (inout PageSnapshot) -> Void) {
+    func mutatePage(_ label: String, preservingRecognizedWords: Bool = false, paperOnly: Bool = false,
+                    _ action: (inout PageSnapshot) -> Void) {
         cancelHandwriting()
         finishInkGesture()
         commitTextEdit()
@@ -73,7 +74,7 @@ extension EditorViewModel {
         action(&value)
         value = LayerObjectEdits.restricted(value, from: original, activeLayerID: activeLayerID ?? original.id)
         value.pruneObjectReferences(); page = value; recordEdit(before, label: label)
-        drawingChanged(preservingRecognizedWords: preservingRecognizedWords)
+        drawingChanged(preservingRecognizedWords: preservingRecognizedWords, markupOnly: paperOnly)
     }
 
     func recordOrder(_ before: [UUID], selectedBefore: UUID?, label: String) {
@@ -217,7 +218,11 @@ extension EditorViewModel {
     }
     func addImage(_ image: ImageElement) {
         guard canEditActiveLayer, hasLease, !loading, !navigating, !hasActiveStroke else { return }
-        mutatePage("Inserisci immagine") { $0.images.append(image) }; selectedObjectID = image.id; tool = .objects
+        // An image changes the paper and OCR, not PencilKit's stroke index.
+        let paperOnly = page?.layers == nil && !inkReplayActive && !zoomWritingOpen && tool == .objects
+        mutatePage("Inserisci immagine", paperOnly: paperOnly) { $0.images.append(image) }
+        selectedObjectID = image.id
+        tool = .objects
     }
     func addShape(_ kind: ShapeKind) {
         guard canEditActiveLayer, hasLease, !loading, !navigating, !hasActiveStroke else { return }

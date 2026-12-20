@@ -18,6 +18,12 @@ enum PDFRenderUITestFixture {
                     output.cgContext.move(to: CGPoint(x: CGFloat(i % 40) + 30, y: y))
                     output.cgContext.addLine(to: CGPoint(x: 560, y: y + 3)); output.cgContext.strokePath()
                 }
+                if number == 4, ProcessInfo.processInfo.arguments.contains("--ui-pdf-snippet-pixels") {
+                    output.cgContext.setFillColor(UIColor.yellow.cgColor)
+                    output.cgContext.fill(CGRect(x: 45, y: 120, width: 250, height: 560))
+                    output.cgContext.setFillColor(UIColor.blue.cgColor)
+                    output.cgContext.fill(CGRect(x: 305, y: 120, width: 250, height: 560))
+                }
             }
         }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601

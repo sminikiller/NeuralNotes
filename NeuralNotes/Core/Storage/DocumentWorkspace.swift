@@ -107,7 +107,15 @@ public actor DocumentWorkspace {
             snapshot = saved
         } else {
             let ocr = loadOCRCache()
-            snapshot = SearchSnapshot.make(pages: try pages(), catalog: try catalog(), documentID: documentID, generation: generation, automaticOCR: ocr)
+            // An interactive image write should not wait for an idle indexing
+            // pass to read the rest of a large notebook after cancellation.
+            let indexedPages = try ids.map { id in
+                try Task.checkCancellation()
+                return try readPage(id)
+            }
+            try Task.checkCancellation()
+            snapshot = SearchSnapshot.make(pages: indexedPages, catalog: try catalog(), documentID: documentID, generation: generation, automaticOCR: ocr)
+            try Task.checkCancellation()
             // Derived-data failures never fail a notebook save or search.
             try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: cache, options: .atomic) }
@@ -434,6 +442,7 @@ public actor DocumentWorkspace {
     }
 
     public func storeImage(_ data: Data) throws -> String {
+        try Task.checkCancellation()
         guard data.count <= 100 * 1024 * 1024 else { throw WorkspaceFailure.oversizedImport }
         let file = "images/\(UUID()).png"
         try data.write(to: url(file), options: .atomic)

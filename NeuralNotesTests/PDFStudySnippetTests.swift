@@ -51,6 +51,82 @@ final class PDFStudySnippetTests: XCTestCase {
         let large = try await PDFSnippetRenderer.shared.render(huge)
         let bounded = try XCTUnwrap(UIImage(data: large)?.cgImage)
         XCTAssertLessThanOrEqual(bounded.width, 2048); XCTAssertLessThanOrEqual(bounded.height, 2048)
+        XCTAssertLessThanOrEqual(bounded.width * bounded.height, 2_004_096)
+    }
+
+    @MainActor func testVisibleSnippetDoesNotReopenTheDocumentOrDecodeItsPNGOnInsertion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let model = EditorViewModel(workspace: workspace)
+        await model.open()
+        let original = try XCTUnwrap(model.page)
+        let generation = model.inkDisplayGeneration
+        let absent = root.appendingPathComponent("not-downloaded.pdf")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 80), format: format).image { result in
+            UIColor.blue.setFill()
+            result.fill(CGRect(x: 0, y: 0, width: 128, height: 80))
+        }
+        let bitmap = try XCTUnwrap(image.cgImage)
+        let request = PDFSnippetRequest(url: absent, index: 1499, bounds: CGRect(x: 16, y: 64, width: 64, height: 40),
+                                        pageSize: CGSize(width: 600, height: 800), source: .visible(.init(image: bitmap)))
+        try await model.insertPDFSnippet(request)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: absent.path))
+        let page = try XCTUnwrap(model.page)
+        let inserted = try XCTUnwrap(page.images.first)
+        let file = workspace.package.appendingPathComponent(inserted.file)
+        let preview = try XCTUnwrap(DocumentRenderCache.shared.displayImage(file, edit: .init(), pixels: 350))
+        XCTAssertTrue(preview.cgImage === bitmap, "The new PNG must not be re-decoded for the first display")
+        let saved = try XCTUnwrap(UIImage(contentsOfFile: file.path)?.cgImage)
+        XCTAssertEqual(saved.width, 128)
+        XCTAssertEqual(saved.height, 80)
+        XCTAssertEqual(model.inkDisplayGeneration, generation)
+        let damage = try XCTUnwrap(page.appendedPaperDamage(since: original))
+        XCTAssertTrue(damage.contains(CGRect(x: inserted.x, y: inserted.y, width: inserted.width, height: inserted.height)))
+        XCTAssertLessThan(damage.width, page.width)
+        XCTAssertNil(original.appendedPaperDamage(since: page))
+        var rotated = page
+        rotated.images[0].rotation = 45
+        XCTAssertNil(rotated.appendedPaperDamage(since: original))
+        var differentPage = original
+        differentPage.id = UUID()
+        XCTAssertNil(page.appendedPaperDamage(since: differentPage))
+        _ = await model.close()
+    }
+
+    @MainActor func testUnavailableAndCancelledViewportClipsCannotInsertAGhostOrFallBackToTheFile() async throws {
+        let url = try source(), root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: url) }
+        let store = try NativeDocumentStore(root: root), manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let model = EditorViewModel(workspace: workspace)
+        await model.open()
+        let page = try XCTUnwrap(model.page)
+        let pdf = try XCTUnwrap(CGPDFDocument(url as CFURL)), reference = try XCTUnwrap(pdf.page(at: 1))
+        let fileRequest = try XCTUnwrap(PDFSnippetRequest.make(url: url, index: 0, page: reference,
+            selection: CGRect(x: 50, y: 470, width: 100, height: 60)))
+        var unavailable = fileRequest
+        unavailable.source = .visible(nil)
+        do {
+            try await model.insertPDFSnippet(unavailable)
+            XCTFail("No fallback to opening the entire PDF after an incomplete capture")
+        } catch PDFSnippetError.unavailable { }
+        let pending = Task { @MainActor in try await model.insertPDFSnippet(fileRequest) }
+        pending.cancel()
+        do {
+            try await pending.value
+            XCTFail("A cancelled insertion must never reach the editor")
+        } catch is CancellationError { }
+        XCTAssertEqual(model.page, page)
+        XCTAssertFalse(model.canUndo)
+        try await model.insertPDFSnippet(fileRequest)
+        XCTAssertEqual(model.page?.images.count, 1)
+        _ = await model.close()
     }
     @MainActor func testPowerPointRebuildsACorruptCacheAndSeparatesAnimationModesAndSourceRevisions() async throws {
         let manager = FileManager.default

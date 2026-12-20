@@ -178,9 +178,9 @@ final class MarkerReadabilityOverlay: UIView {
         var changed = !region.insetBy(dx: -0.001, dy: -0.001).contains(viewport) || zoom != nextZoom
         var dirty = CGRect.null
         if !changed, page?.hasSamePaperContent(as: host.surface.page) != true {
-            // A word appended away from every freehand patch is already
-            // painted by the paper. Keep this overlay's other pixels intact.
-            if let page, let damage = host.surface.page.addedWordDamage(since: page) {
+            // An appended image or word outside the marker patches is
+            // already painted by the paper. Keep all other pixels intact.
+            if let page, let damage = host.surface.page.appendedPaperDamage(since: page) {
                 dirty = damage
             } else { changed = true }
         }
