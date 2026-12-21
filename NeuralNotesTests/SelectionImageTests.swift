@@ -68,6 +68,139 @@ final class SelectionImageTests: XCTestCase {
             XCTAssertGreaterThan(red, 100); XCTAssertGreaterThan(yellow, 100); XCTAssertEqual(blue, 0)
         }
     }
+    @MainActor private func insertCornerPhoto(in model: EditorViewModel) async throws -> ImageElement {
+        let page = try XCTUnwrap(model.page)
+        let bytes = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 16)).pngData { output in
+            UIColor.blue.setFill(); output.fill(CGRect(x: 0, y: 0, width: 24, height: 16))
+        }
+        let file = try await model.workspace.storeImage(bytes)
+        var photo = ImageElement(file: file, width: 120, height: 80)
+        photo.x = page.width - photo.width - 4; photo.y = page.height - photo.height - 4
+        model.addImage(photo)
+        XCTAssertEqual(model.selectedIDs, [photo.id])
+        return photo
+    }
+
+    @MainActor func testPastingCornerPhotoTwiceOnSmallerPageKeepsBothVisibleAndSeparatelyUndoable() async throws {
+        try await fixture { model in
+            let source = try await self.insertCornerPhoto(in: model)
+            XCTAssertTrue(model.copySelection())
+            let saved = await model.flush(); XCTAssertTrue(saved)
+            var blank = PageSnapshot(); blank.width = 360; blank.height = 480
+            let paper = CGRect(x: 0, y: 0, width: blank.width, height: blank.height)
+            XCTAssertGreaterThan(CGFloat(source.x), paper.maxX)
+            XCTAssertGreaterThan(CGFloat(source.y), paper.maxY)
+            let destination = try await model.workspace.addPage(blank)
+            model.pages = try await model.workspace.pages()
+            await model.select(destination)
+            XCTAssertEqual(model.page?.id, destination.id)
+            model.history.clear()
+
+            await model.pasteSelection()
+            let first = try XCTUnwrap(model.page?.images.first)
+            XCTAssertNotEqual(first.id, source.id)
+            XCTAssertEqual(model.selectedIDs, [first.id])
+            let firstBox = model.selectionBounds
+            XCTAssertEqual(firstBox.size, CGSize(width: source.width, height: source.height))
+            XCTAssertTrue(paper.contains(firstBox))
+
+            await model.pasteSelection()
+            let second = try XCTUnwrap(model.page?.images.last)
+            XCTAssertEqual(model.page?.images, [first, second])
+            XCTAssertNotEqual(second.id, first.id)
+            XCTAssertEqual(model.selectedIDs, [second.id])
+            XCTAssertTrue(paper.contains(model.selectionBounds))
+            XCTAssertFalse(firstBox.intersects(model.selectionBounds))
+
+            await model.performUndo()
+            XCTAssertEqual(model.page?.images, [first])
+            await model.performUndo()
+            XCTAssertTrue(model.page?.images.isEmpty == true)
+            XCTAssertFalse(model.canUndo)
+        }
+    }
+
+    @MainActor func testPhotoAndSystemPasteOnNarrowPageKeepProportionsAndPersist() async throws {
+        try await fixture { model in
+            let photo = try await self.insertCornerPhoto(in: model)
+            XCTAssertTrue(model.copySelection())
+            let saved = await model.flush(); XCTAssertTrue(saved)
+            var narrow = PageSnapshot(); narrow.width = 48; narrow.height = 400
+            let destination = try await model.workspace.addPage(narrow)
+            await model.select(destination)
+            XCTAssertEqual(model.page?.id, destination.id)
+            await model.pasteSelection()
+            let copy = try XCTUnwrap(model.page?.images.first)
+            XCTAssertEqual(copy.width, narrow.width, accuracy: 0.001)
+            XCTAssertEqual(copy.width / copy.height, photo.width / photo.height, accuracy: 0.001)
+            XCTAssertTrue(CGRect(x: 0, y: 0, width: 48, height: 400).insetBy(dx: -0.001, dy: -0.001).contains(model.selectionBounds))
+
+            UIPasteboard.general.string = "X"
+            await model.pasteSelection(plainText: true)
+            let text = try XCTUnwrap(model.page?.texts.first)
+            XCTAssertGreaterThan(text.width, 0)
+            XCTAssertLessThanOrEqual(text.x + text.width, narrow.width)
+            let committed = await model.flush(); XCTAssertTrue(committed)
+            let stored = try await model.workspace.pageSnapshot(destination.id)
+            XCTAssertEqual(stored.images, [copy]); XCTAssertEqual(stored.texts, [text])
+        }
+    }
+
+    @MainActor func testDuplicatingCornerPhotoFindsFreeSpaceWithoutMovingOriginal() async throws {
+        try await fixture { model in
+            let original = try await self.insertCornerPhoto(in: model)
+            let page = try XCTUnwrap(model.page), before = model.selectionBounds
+            model.history.clear()
+            model.duplicateSelectedObject()
+            let copy = try XCTUnwrap(model.page?.images.last)
+            XCTAssertNotEqual(copy.id, original.id)
+            XCTAssertEqual(model.page?.images, [original, copy])
+            XCTAssertEqual(model.selectedIDs, [copy.id])
+            XCTAssertEqual(model.selectionBounds.size, before.size)
+            XCTAssertTrue(CGRect(x: 0, y: 0, width: page.width, height: page.height).contains(model.selectionBounds))
+            XCTAssertFalse(before.intersects(model.selectionBounds))
+            await model.performUndo()
+            XCTAssertEqual(model.page?.images, [original])
+            XCTAssertFalse(model.canUndo)
+        }
+    }
+
+    @MainActor func testMixedDuplicateNearEdgeTranslatesPhotoTextAndInkTogetherInOneUndo() async throws {
+        try await fixture { model in
+            let photo = try await self.insertCornerPhoto(in: model)
+            var text = TextElement(text: "Fig. 1")
+            text.width = 90; text.x = photo.x - 110; text.y = photo.y + 10
+            model.mutatePage("Didascalia") { $0.texts.append(text) }
+            let points = [text.x, photo.x + 90].enumerated().map { index, x in
+                PKStrokePoint(location: CGPoint(x: x, y: photo.y - 20), timeOffset: Double(index) * 0.1,
+                    size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+            let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+            model.installNativeInk(PKDrawing(strokes: [stroke]))
+            model.selectedIDs = [photo.id, text.id]; model.selectionIncludesInk = true; model.selectedStrokeIndices = [0]
+            let page = try XCTUnwrap(model.page)
+            model.history.clear()
+            model.duplicateSelectedObject()
+            let photoCopy = try XCTUnwrap(model.page?.images.last), textCopy = try XCTUnwrap(model.page?.texts.last)
+            XCTAssertNotEqual(photoCopy.id, photo.id); XCTAssertNotEqual(textCopy.id, text.id)
+            XCTAssertEqual(model.selectedIDs, [photoCopy.id, textCopy.id])
+            XCTAssertTrue(model.selectionIncludesInk); XCTAssertEqual(model.selectedStrokeIndices, [1])
+            XCTAssertTrue(CGRect(x: 0, y: 0, width: page.width, height: page.height).contains(model.selectionBounds))
+            let dx = photoCopy.x - photo.x, dy = photoCopy.y - photo.y
+            XCTAssertEqual(textCopy.x - text.x, dx, accuracy: 0.01)
+            XCTAssertEqual(textCopy.y - text.y, dy, accuracy: 0.01)
+            let strokes = model.canvas.drawing.strokes
+            XCTAssertEqual(strokes.count, 2)
+            let inkCopy = try XCTUnwrap(strokes.last)
+            XCTAssertEqual(inkCopy.renderBounds.midX - stroke.renderBounds.midX, CGFloat(dx), accuracy: 0.5)
+            XCTAssertEqual(inkCopy.renderBounds.midY - stroke.renderBounds.midY, CGFloat(dy), accuracy: 0.5)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.images, [photo]); XCTAssertEqual(model.page?.texts, [text])
+            XCTAssertEqual(model.canvas.drawing.strokes.count, 1)
+            XCTAssertFalse(model.canUndo)
+        }
+    }
+
     @MainActor func testQuarterTurnWithScalePreservesPhotoProportionsAndPivotThroughUndo() async throws {
         try await fixture { model in
             let picture = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 10)).image { output in

@@ -152,6 +152,36 @@ extension EditorViewModel {
         } catch { self.error = error.localizedDescription }
     }
 
+    private func insertionTransform(for copy: PageSnapshot, ids: Set<UUID>, ink: CGRect,
+                                    on page: PageSnapshot) throws -> CGAffineTransform {
+        let bounds = Self.contentBounds(of: copy, ids: ids, ink: ink)
+        guard !bounds.isNull, [bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy(\.isFinite)
+        else { throw LibraryFailure.corruptDocument }
+        let paper = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+        let viewport = visiblePaperArea(on: page)
+        // A change of zoom alone must never shrink the copied content.
+        let scale = min(1, paper.width / max(1, bounds.width), paper.height / max(1, bounds.height))
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let area = size.width <= viewport.width && size.height <= viewport.height ? viewport : paper
+        let photo = ids.count == 1 && copy.images.count == 1 && ink.isNull
+        let offset = CGPoint(x: bounds.minX + 20, y: bounds.minY + 20)
+        if !photo, scale == 1, area.contains(bounds.offsetBy(dx: 20, dy: 20)) {
+            return CGAffineTransform(translationX: 20, y: 20)
+        }
+        let origin: CGPoint
+        if photo {
+            origin = excerptOrigin(size, in: area, on: page, near: offset)
+        } else {
+            // Flip the offset at an edge so duplicating a group flush against
+            // the right/bottom corner doesn't leave it exactly on the original.
+            let x = offset.x + size.width > area.maxX ? bounds.minX - 20 : offset.x
+            let y = offset.y + size.height > area.maxY ? bounds.minY - 20 : offset.y
+            origin = PagePlacement.origin(for: size, in: area, near: CGPoint(x: x, y: y), avoiding: [])
+        }
+        return CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                 tx: origin.x - bounds.minX * scale, ty: origin.y - bounds.minY * scale)
+    }
+
     private func insertSelection(_ selection: PageSnapshot, drawing copiedDrawing: PKDrawing?,
                                  on original: PageSnapshot, ink originalInk: PKDrawing,
                                  owner: UUID, duplicating: Bool) throws {
@@ -160,12 +190,14 @@ extension EditorViewModel {
         copy.assignObjectOwner(owner == original.id ? nil : owner)
         let ids = Set(copy.objectIDs)
         let singleObject = ids.count == 1 && copiedDrawing == nil && (copy.connectors ?? []).isEmpty
-        for var text in copy.texts {
-            text.x += 20; text.y += 20
-            if singleObject { placePastedText(&text, on: original) }
-            result.texts.append(text)
+        let transform = try insertionTransform(for: copy, ids: ids, ink: copiedDrawing?.bounds ?? .null, on: original)
+        copy.transformForInsertion(transform)
+        if singleObject, var text = copy.texts.first, (text.rotation ?? 0) == 0 {
+            placePastedText(&text, on: original)
+            copy.texts[0] = text
         }
-        for var image in copy.images { image.x += 20; image.y += 20; result.images.append(image) }
+        result.texts += copy.texts
+        result.images += copy.images
         func copiedAnchor(_ anchor: StrokeAnchor?, prefix: String, id: UUID) -> StrokeAnchor? {
             guard var value = anchor else { return nil }
             value.id = UUID()
@@ -173,20 +205,18 @@ extension EditorViewModel {
             return value
         }
         for var shape in copy.shapes ?? [] {
-            shape.x += 20; shape.y += 20
             shape.audioAnchor = copiedAnchor(shape.audioAnchor, prefix: "shape:", id: shape.id)
             if result.shapes == nil { result.shapes = [] }
             result.shapes?.append(shape)
         }
-        for var tape in copy.tapes ?? [] {
-            tape.x += 20; tape.y += 20
+        for tape in copy.tapes ?? [] {
             if result.tapes == nil { result.tapes = [] }
             result.tapes?.append(tape)
         }
         for var edge in copy.connectors ?? [] {
             edge.audioAnchor = copiedAnchor(edge.audioAnchor, prefix: "connector:", id: edge.id)
             if result.connectors == nil { result.connectors = [] }
-            result.connectors?.append(edge.transformed(dx: 20, dy: 20))
+            result.connectors?.append(edge)
         }
         var delivered = originalInk
         var appended: Range<Int>?
@@ -198,7 +228,7 @@ extension EditorViewModel {
             for stroke in additions {
                 let path = PKStrokePath(controlPoints: Array(stroke.path), creationDate: Date(timeIntervalSince1970: freshDate))
                 strokes.append(PKStroke(ink: stroke.ink, path: path,
-                    transform: stroke.transform.concatenating(CGAffineTransform(translationX: 20, y: 20)),
+                    transform: stroke.transform.concatenating(transform),
                     mask: stroke.mask, randomSeed: stroke.randomSeed))
                 freshDate += 0.001
             }
@@ -248,7 +278,8 @@ extension EditorViewModel {
               !value.string.isEmpty, let current = page else { return }
         var text = TextElement(text: value.string)
         text.rtf = RichText.data(value)
-        text.width = min(480, current.width - 48); text.x = 24; text.y = 48
+        let margin = min(24, current.width * 0.1)
+        text.width = min(480, current.width - 2 * margin); text.x = margin; text.y = 48
         if let host = pagePresenter as? CanvasHost {
             let point = host.surface.convert(CGPoint(x: host.bounds.midX, y: host.bounds.midY), from: host)
             text.x = min(max(0, point.x - text.width / 2), current.width - text.width)

@@ -260,6 +260,14 @@ final class EditorViewModel {
     }
     func historyMetadataBytes(_ value: PageSnapshot) -> Int {
         if let cached = cachedHistoryBytes(for: value) { return cached }
+        // A save can advance the revision and drawing references while a clip
+        // is encoding. Reuse its undo budget only for identical editable
+        // content, without re-encoding a large annotated page on the UI thread.
+        if let previous = lastHistoryCost, previous.page.id == value.id,
+           previous.page.revision != value.revision,
+           EditorContentState(page: previous.page, drawing: nil) == EditorContentState(page: value, drawing: nil) {
+            return previous.bytes
+        }
         let bytes = Self.encodedHistoryBytes(value)
         cacheHistoryBytes(bytes, for: value)
         return bytes

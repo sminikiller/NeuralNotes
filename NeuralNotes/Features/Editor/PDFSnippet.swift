@@ -322,52 +322,55 @@ extension EditorViewModel {
         hasLease && canEditActiveLayer && !loading && !navigating && !hasActiveStroke && handwriting == nil
     }
 
-    private func excerptArea(on page: PageSnapshot) -> CGRect {
+    func visiblePaperArea(on page: PageSnapshot) -> CGRect {
         var area = CGRect(x: 0, y: 0, width: page.width, height: page.height)
         if let host = pagePresenter as? CanvasHost, host.surface.page.id == page.id {
             let visible = host.surface.convert(host.bounds, from: host).intersection(area)
             if !visible.isEmpty { area = visible }
         }
+        return area
+    }
+
+    private func excerptArea(on page: PageSnapshot) -> CGRect {
+        let area = visiblePaperArea(on: page)
         return area.insetBy(dx: min(24, area.width * 0.06), dy: min(48, area.height * 0.10))
     }
 
-    // Keep repeated snippets apart without inspecting every stroke or changing
-    // the zoom. Use the least obstructed position if the view is already full.
-    private func excerptOrigin(_ size: CGSize, in area: CGRect, on page: PageSnapshot) -> CGPoint {
+    func excerptOrigin(_ size: CGSize, in area: CGRect, on page: PageSnapshot, near preferred: CGPoint? = nil) -> CGPoint {
+        let visible = Set(PageLayers.ordered(in: page).filter { $0.isVisible && ($0.opacity ?? 1) > 0 }.map(\.id))
         var frames: [CGRect] = []
-        for image in page.images {
-            let frame = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
-            if frame.intersects(area) { frames.append(frame) }
+        func include(_ box: CGRect) {
+            if !box.isEmpty && box.intersects(area) { frames.append(box) }
         }
-        // Layout is only a placement hint. Avoid decoding megabytes of rich
-        // text on the main thread just to find a free position for a picture.
+        // Never reconstruct a drawing or open another layer to place a clip.
+        // On dense pages use the aggregate ink bounds instead of walking paths.
+        if let host = pagePresenter as? CanvasHost,
+           let ink = host.markerReadability.placementFrames(pageID: page.id, generation: inkDisplayGeneration) {
+            for box in ink { include(box) }
+        } else {
+            include(canvas.drawing.bounds)
+        }
+        for tape in page.tapes ?? [] where visible.contains(tape.layerID ?? page.id) {
+            include(CGRect(x: tape.x, y: tape.y, width: tape.width, height: tape.height))
+        }
+        // Keep text measurement bounded. Reserve an RTF column without
+        // decoding embedded attachments just to look for free space.
         var textBudget = 16 * 1024
-        for text in page.texts where text.y < area.maxY && text.x < area.maxX && text.x + text.width > area.minX {
+        for text in page.texts where visible.contains(text.layerID ?? page.id) {
+            let rotated = (text.rotation ?? 0) != 0
+            guard rotated || (text.y < area.maxY && text.x < area.maxX && text.x + text.width > area.minX) else { continue }
             let cost = max(2048, text.text.utf8.count)
-            // A small RTF stream can expand into a large embedded image.
-            // Reserve its column instead of decoding attachments for placement.
             if text.rtf == nil, cost <= textBudget {
                 textBudget -= cost
-                frames.append(RichText.bounds(text, pageHeight: page.height))
-            } else {
-                frames.append(CGRect(x: text.x, y: text.y, width: text.width, height: area.maxY - text.y))
+                let box = RichText.bounds(text, pageHeight: page.height)
+                include(rotated ? box.applying(RichText.rotation(text, pageHeight: page.height)) : box)
+            } else if text.y < area.maxY {
+                include(CGRect(x: text.x, y: text.y, width: text.width, height: area.maxY - text.y))
             }
         }
-        let dx = max(0, area.width - size.width), dy = max(0, area.height - size.height)
-        var best = area.origin, minimum = CGFloat.infinity
-        for y in [CGFloat(0.5), 1, 0, 0.75, 0.25] {
-            for x in [CGFloat(0.5), 0, 1] {
-                let origin = CGPoint(x: area.minX + x * dx, y: area.minY + y * dy)
-                let frame = CGRect(origin: origin, size: size).insetBy(dx: -4, dy: -4)
-                var overlap: CGFloat = 0
-                for obstacle in frames where frame.intersects(obstacle) {
-                    let part = frame.intersection(obstacle)
-                    overlap += part.width * part.height
-                }
-                if overlap == 0 { return origin }
-                if overlap < minimum { best = origin; minimum = overlap }
-            }
+        for image in page.images where visible.contains(image.layerID ?? page.id) {
+            include(image.selectionFrame)
         }
-        return best
+        return PagePlacement.origin(for: size, in: area, near: preferred, avoiding: frames)
     }
 }

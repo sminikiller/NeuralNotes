@@ -55,3 +55,66 @@ public enum SelectionArrangement: String, CaseIterable, Sendable {
         return result
     }
 }
+
+/// All inputs are in paper coordinates, independent of screen zoom.
+public enum PagePlacement {
+    public static func origin(for size: CGSize, in area: CGRect, near requested: CGPoint? = nil,
+                              avoiding obstacles: [CGRect]) -> CGPoint {
+        let w = size.width, h = size.height
+        let dx = max(0, area.width - w), dy = max(0, area.height - h)
+        let right = area.minX + dx, bottom = area.minY + dy
+        let center = CGPoint(x: area.minX + dx / 2, y: area.minY + dy / 2)
+        let preferred = CGPoint(x: min(right, max(area.minX, requested?.x ?? center.x)),
+                                y: min(bottom, max(area.minY, requested?.y ?? center.y)))
+        let gap: CGFloat = 6
+        let target = CGRect(origin: preferred, size: size).insetBy(dx: -gap, dy: -gap)
+        guard obstacles.contains(where: { target.intersects($0) }) else { return preferred }
+
+        // Scan gaps at a bounded number of columns. A fixed grid alone misses
+        // narrow spaces between the last clip and a handwritten paragraph.
+        var columns = [preferred.x, center.x, area.minX, right]
+        for box in obstacles.suffix(8) {
+            for x in [box.minX - gap - w, box.maxX + gap] where x > area.minX && x < right {
+                columns.append(x)
+            }
+        }
+        let rows = obstacles.sorted { $0.minY < $1.minY }
+        var best = preferred, distance = CGFloat.infinity
+        var visited = Set<CGFloat>()
+        for x in columns where visited.insert(x).inserted {
+            let horizontal = (x - preferred.x) * (x - preferred.x)
+            if horizontal >= distance { continue }
+            var start = area.minY
+            func considerGap(until end: CGFloat) {
+                guard start <= end else { return }
+                let y = min(end, max(start, preferred.y))
+                let score = horizontal + (preferred.y - y) * (preferred.y - y)
+                if score < distance { best = CGPoint(x: x, y: y); distance = score }
+            }
+            for box in rows where box.minX < x + w + gap && box.maxX > x - gap {
+                considerGap(until: min(bottom, box.minY - gap - h))
+                start = max(start, box.maxY + gap)
+                if start > bottom { break }
+            }
+            considerGap(until: bottom)
+        }
+        if distance.isFinite { return best }
+
+        // Crowded page. Keep the whole clip in view and minimise overlap.
+        var minimum = CGFloat.infinity
+        for y in [preferred.y, center.y, area.minY, bottom, area.minY + dy / 4, bottom - dy / 4] {
+            for x in [preferred.x, center.x, area.minX, right] {
+                let frame = CGRect(x: x, y: y, width: w, height: h)
+                var overlap: CGFloat = 0
+                for obstacle in obstacles where frame.intersects(obstacle) {
+                    let part = frame.intersection(obstacle)
+                    overlap += part.width * part.height
+                    if overlap >= minimum { break }
+                }
+                if overlap < minimum { best = frame.origin; minimum = overlap }
+                if minimum == 0 { return best }
+            }
+        }
+        return best
+    }
+}

@@ -2,6 +2,48 @@ import SwiftUI
 import PencilKit
 import NeuralNotesCore
 
+extension PageSnapshot {
+    /// Apply one uniform scale and translation to every part of a clipboard
+    /// selection or page transfer, including connector fallback positions.
+    @MainActor mutating func transformForInsertion(_ transform: CGAffineTransform) {
+        let scale = transform.a
+        for i in self.texts.indices {
+            let value = self.texts[i], point = CGPoint(x: value.x, y: value.y).applying(transform)
+            self.texts[i].x = point.x; self.texts[i].y = point.y; self.texts[i].width *= Double(scale)
+            self.texts[i].fontSize = max(1, value.fontSize * Double(scale))
+            if scale != 1 {
+                let rich = NSMutableAttributedString(attributedString: RichText.attributed(value))
+                rich.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.length)) { font, range, _ in
+                    if let font = font as? UIFont { rich.addAttribute(.font, value: font.withSize(max(1, font.pointSize * scale)), range: range) }
+                }; self.texts[i].rtf = RichText.data(rich)
+            }
+        }
+        for i in self.images.indices {
+            let point = CGPoint(x: self.images[i].x, y: self.images[i].y).applying(transform)
+            self.images[i].x = point.x; self.images[i].y = point.y; self.images[i].width *= Double(scale); self.images[i].height *= Double(scale)
+        }
+        if var shapes = self.shapes {
+            for i in shapes.indices {
+                let point = CGPoint(x: shapes[i].x, y: shapes[i].y).applying(transform)
+                shapes[i].x = point.x; shapes[i].y = point.y; shapes[i].width *= Double(scale); shapes[i].height *= Double(scale); shapes[i].lineWidth *= Double(scale)
+                guard scale != 1 else { continue }
+                shapes[i] = DiagramLabels.scaling(shapes[i], by: Double(scale))
+                if let radius = shapes[i].cornerRadius { shapes[i].cornerRadius = min(radius * Double(scale), min(shapes[i].width, shapes[i].height) / 2) }
+            }; self.shapes = shapes
+        }
+        if var tapes = self.tapes {
+            for i in tapes.indices {
+                let point = CGPoint(x: tapes[i].x, y: tapes[i].y).applying(transform)
+                tapes[i].x = point.x; tapes[i].y = point.y; tapes[i].width *= Double(scale); tapes[i].height *= Double(scale)
+            }; self.tapes = tapes
+        }
+        self.connectors = self.connectors?.map { edge in
+            let value = edge.transformed(scale: Double(scale), dx: Double(transform.tx), dy: Double(transform.ty))
+            return scale == 1 ? value : DiagramLabels.scaling(value, by: Double(scale))
+        }
+    }
+}
+
 @MainActor
 extension EditorViewModel {
     func moveSelection(to pageID: UUID) async { await transferSelection(to: pageID, copy: false) }
@@ -51,39 +93,7 @@ extension EditorViewModel {
             var moving = source.selectingObjects(ids, objects: sourceObjects, allowedIDs: ids)
             let movingIDs = moving.renewObjectIDs()
             moving.assignObjectOwner(destinationOwner == destination.id ? nil : destinationOwner)
-            for i in moving.texts.indices {
-                let value = moving.texts[i], point = CGPoint(x: value.x, y: value.y).applying(transform)
-                moving.texts[i].x = point.x; moving.texts[i].y = point.y; moving.texts[i].width *= Double(scale)
-                moving.texts[i].fontSize = max(1, value.fontSize * Double(scale))
-                if scale != 1 {
-                    let rich = NSMutableAttributedString(attributedString: RichText.attributed(value))
-                    rich.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.length)) { font, range, _ in
-                        if let font = font as? UIFont { rich.addAttribute(.font, value: font.withSize(max(1, font.pointSize * scale)), range: range) }
-                    }; moving.texts[i].rtf = RichText.data(rich)
-                }
-            }
-            for i in moving.images.indices {
-                let point = CGPoint(x: moving.images[i].x, y: moving.images[i].y).applying(transform)
-                moving.images[i].x = point.x; moving.images[i].y = point.y; moving.images[i].width *= Double(scale); moving.images[i].height *= Double(scale)
-            }
-            if var shapes = moving.shapes {
-                for i in shapes.indices {
-                    let point = CGPoint(x: shapes[i].x, y: shapes[i].y).applying(transform)
-                    shapes[i].x = point.x; shapes[i].y = point.y; shapes[i].width *= Double(scale); shapes[i].height *= Double(scale); shapes[i].lineWidth *= Double(scale)
-                    shapes[i] = DiagramLabels.scaling(shapes[i], by: Double(scale))
-                    if let radius = shapes[i].cornerRadius { shapes[i].cornerRadius = min(radius * Double(scale), min(shapes[i].width, shapes[i].height) / 2) }
-                }; moving.shapes = shapes
-            }
-            if var tapes = moving.tapes {
-                for i in tapes.indices {
-                    let point = CGPoint(x: tapes[i].x, y: tapes[i].y).applying(transform)
-                    tapes[i].x = point.x; tapes[i].y = point.y; tapes[i].width *= Double(scale); tapes[i].height *= Double(scale)
-                }; moving.tapes = tapes
-            }
-            moving.connectors = moving.connectors?.map { edge in
-                let value = edge.transformed(scale: Double(scale), dx: Double(mx - bounds.minX * scale), dy: Double(my - bounds.minY * scale))
-                return DiagramLabels.scaling(value, by: Double(scale))
-            }
+            moving.transformForInsertion(transform)
             if !copy {
                 source.texts.removeAll { ids.contains($0.id) }; source.images.removeAll { ids.contains($0.id) }
                 source.shapes?.removeAll { ids.contains($0.id) }; source.tapes?.removeAll { ids.contains($0.id) }

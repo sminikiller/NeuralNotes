@@ -109,6 +109,31 @@ final class PDFStudySnippetTests: XCTestCase {
         _ = await model.close()
     }
 
+    @MainActor func testAutosaveDuringSnippetStagingReusesOnlyUnchangedHistoryCost() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        let store = try NativeDocumentStore(root: root); try store.create(manifest)
+        let model = EditorViewModel(workspace: DocumentWorkspace(package: store.packageURL(for: manifest.documentID),
+            documentID: manifest.documentID, notebookID: manifest.notebookID))
+        var original = PageSnapshot()
+        original.layers = [PageLayer(id: original.id, name: "Base"), PageLayer(name: "Note")]
+        original.texts = [TextElement(text: String(repeating: "Appunti ", count: 4000))]
+        var saved = original
+        saved.revision += 1
+        saved.drawingFile = "drawings/base.drawing"
+        saved.layers?[1].drawingFile = "drawings/ink.drawing"
+        saved.lastEditedAt = 123456
+        var live = PageLayers.rebasingDrawingReferences(original, from: saved)
+        let bytes = try JSONEncoder().encode(original).count
+        model.cacheHistoryBytes(bytes, for: original)
+        XCTAssertNotEqual(bytes, try JSONEncoder().encode(live).count)
+        XCTAssertEqual(model.historyMetadataBytes(live), bytes)
+        XCTAssertNil(model.cachedHistoryBytes(for: live))
+        live.texts.append(TextElement(text: "Altra modifica durante il salvataggio"))
+        XCTAssertEqual(model.historyMetadataBytes(live), try JSONEncoder().encode(live).count)
+    }
+
     @MainActor func testVisibleSnippetCommitsWhileWriterIsBusyThenSurvivesReopening() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -151,6 +176,71 @@ final class PDFStudySnippetTests: XCTestCase {
         XCTAssertEqual(next.page?.id, page.id)
         XCTAssertEqual(next.page?.images, [inserted])
         let finished = await next.close(); XCTAssertTrue(finished)
+    }
+
+    @MainActor func testTwoVisibleSnippetsAvoidExistingPhotoTitleAndHandwritingAndUndoSeparately() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        let store = try NativeDocumentStore(root: root); try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let original = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180), format: format).image {
+            UIColor.darkGray.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+        }
+        let bytes = try XCTUnwrap(original.pngData())
+        let file = try await workspace.storeImage(bytes)
+        var photo = ImageElement(file: file, width: 160, height: 90)
+        photo.x = 48; photo.y = 96; photo.photoEnhanced = true
+        var title = TextElement(text: "Appunti della lezione")
+        title.x = 224; title.y = 118
+        var page = PageSnapshot(); page.width = 768; page.height = 1024; page.paper = .ruled
+        page.images = [photo]; page.aboveInkObjects = [photo.id]; page.texts = [title]
+        // Same four rows as external-snippet-170. The bottom slot looks empty
+        // to an image/text-only placement pass, but contains all 80 strokes.
+        let strokes = (0..<80).map { i -> PKStroke in
+            let x = 56 + CGFloat(i % 20) * 32, y = 832 + CGFloat(i / 20) * 32
+            let points = [0, 1, 2].map { n in
+                PKStrokePoint(location: CGPoint(x: x + CGFloat(n) * 12, y: y + (n == 1 ? 12 : 0)),
+                    timeOffset: Double(n) / 30, size: CGSize(width: 3, height: 3),
+                    opacity: 1, force: 0.8, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(i))))
+        }
+        page = try await workspace.addPage(page); page.revision += 1
+        _ = try await workspace.save(page, drawing: PKDrawing(strokes: strokes).dataRepresentation())
+        let model = EditorViewModel(workspace: workspace)
+        await model.open()
+        let ink = model.canvas.drawing
+        XCTAssertEqual(ink.strokes.count, 80)
+        let visible = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 158), format: format).image {
+            UIColor.yellow.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 200, height: 158))
+            UIColor.blue.setFill(); $0.fill(CGRect(x: 200, y: 0, width: 200, height: 158))
+        }
+        let request = PDFSnippetRequest(url: root.appendingPathComponent("reference.pdf"), index: 169,
+            bounds: CGRect(x: 100, y: 320, width: 400, height: 158), pageSize: CGSize(width: 600, height: 800),
+            source: .visible(.init(image: try XCTUnwrap(visible.cgImage))))
+        var occupied = [CGRect(x: photo.x, y: photo.y, width: photo.width, height: photo.height),
+                        RichText.bounds(title, pageHeight: page.height)] + ink.strokes.map(\.renderBounds)
+        var expected = [photo]
+        for _ in 1...2 {
+            try await model.insertPDFSnippet(request)
+            let inserted = try XCTUnwrap(model.page?.images.last)
+            let frame = CGRect(x: inserted.x, y: inserted.y, width: inserted.width, height: inserted.height)
+            XCTAssertTrue(CGRect(x: 0, y: 0, width: page.width, height: page.height).contains(frame))
+            XCTAssertFalse(occupied.contains(where: { $0.intersects(frame) }), "Overlapping snippet at \(frame)")
+            occupied.append(frame); expected.append(inserted)
+            XCTAssertEqual(model.page?.images, expected)
+            XCTAssertEqual(model.page?.texts, [title])
+            XCTAssertTrue(NativeInkComparison.equal(ink, model.canvas.drawing))
+        }
+        await model.performUndo(); XCTAssertEqual(model.page?.images, Array(expected.dropLast()))
+        await model.performUndo(); XCTAssertEqual(model.page?.images, [photo])
+        XCTAssertEqual(model.page?.texts, [title])
+        XCTAssertEqual(model.page?.aboveInkObjects, [photo.id])
+        XCTAssertTrue(NativeInkComparison.equal(ink, model.canvas.drawing))
+        XCTAssertEqual(try Data(contentsOf: workspace.package.appendingPathComponent(file)), bytes)
+        let closed = await model.close(); XCTAssertTrue(closed)
     }
 
     @MainActor func testStagedSnippetCancellationLeavesNoPartialImageOrReference() async throws {

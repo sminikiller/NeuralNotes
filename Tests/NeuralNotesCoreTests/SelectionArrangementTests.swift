@@ -2,6 +2,35 @@ import XCTest
 @testable import NeuralNotesCore
 
 final class SelectionArrangementTests: XCTestCase {
+    func testClipsFitBetweenHeaderPictureAndHandwritingEvenWhenGridWouldMissTheGap() {
+        let area = CGRect(x: 24, y: 48, width: 720, height: 928)
+        let size = CGSize(width: 520, height: 206)
+        let ink = CGRect(x: 54, y: 818, width: 638, height: 132)
+        var frames = [ink, CGRect(x: 48, y: 96, width: 160, height: 90),
+                      CGRect(x: 224, y: 118, width: 480, height: 30)]
+        for _ in 0..<2 {
+            let frame = CGRect(origin: PagePlacement.origin(for: size, in: area, avoiding: frames), size: size)
+            XCTAssertTrue(area.contains(frame))
+            XCTAssertTrue(frames.allSatisfy { !frame.insetBy(dx: -4, dy: -4).intersects($0) })
+            frames.append(frame)
+        }
+    }
+
+    func testPlacementUsesSideGapAndKeepsCroppedOrOversizedRequestsAnchored() {
+        let area = CGRect(x: 400, y: 500, width: 300, height: 160)
+        let left = CGRect(x: 400, y: 500, width: 54, height: 160)
+        let right = CGRect(x: 550, y: 500, width: 150, height: 160)
+        let size = CGSize(width: 80, height: 156)
+        let origin = PagePlacement.origin(for: size, in: area, near: .zero, avoiding: [right, left])
+        let frame = CGRect(origin: origin, size: size)
+        XCTAssertTrue(area.contains(frame))
+        XCTAssertFalse(frame.intersects(left)); XCTAssertFalse(frame.intersects(right))
+        let filled = PagePlacement.origin(for: size, in: area, near: CGPoint(x: 900, y: 950), avoiding: [area])
+        XCTAssertTrue(area.contains(CGRect(origin: filled, size: size)))
+        XCTAssertEqual(PagePlacement.origin(for: CGSize(width: 320, height: 200), in: area,
+                                            avoiding: [area]), area.origin)
+    }
+
     func testAllAlignmentsAndEqualDimensionsPreserveIDs() {
         let a = UUID(), b = UUID(), source = [a: SnapRect(x: 20, y: 30, width: 40, height: 60), b: .init(x: 120, y: 180, width: 80, height: 20)]
         for action in SelectionArrangement.allCases where action.minimumCount == 2 {

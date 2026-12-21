@@ -70,6 +70,13 @@ final class MarkerReadabilityOverlay: UIView {
     private var generation: UUID?
     private var page: PageSnapshot?
     private var strokes: [PKStroke] = []
+    /// Reuse only an up-to-date, small native stroke list for insertion.
+    /// No indexing, extra observation or rendering on the writing path.
+    func placementFrames(pageID: UUID, generation: UUID) -> [CGRect]? {
+        guard page?.id == pageID, self.generation == generation, strokes.count <= 512 else { return nil }
+        return strokes.map(\.renderBounds)
+    }
+
     private var penRows = InkRowIndex<Int>()
     private var indexedPrefix = 0
     private var appendStart: Int?

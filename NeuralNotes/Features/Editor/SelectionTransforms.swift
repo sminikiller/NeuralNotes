@@ -9,6 +9,16 @@ extension ImageElement {
         abs((rotation ?? 0).truncatingRemainder(dividingBy: 180)) == 90
     }
 
+    var selectionFrame: CGRect {
+        let box = CGRect(x: x, y: y, width: width, height: height)
+        let angle = (rotation ?? 0).truncatingRemainder(dividingBy: 360)
+        if storesRotatedDimensions || angle.truncatingRemainder(dividingBy: 180) == 0 { return box }
+        let local = CGRect(x: -box.width / 2, y: -box.height / 2, width: box.width, height: box.height)
+        let transform = CGAffineTransform(rotationAngle: CGFloat(angle) * .pi / 180)
+            .concatenating(.init(translationX: box.midX, y: box.midY))
+        return local.applying(transform)
+    }
+
     mutating func setSelectionRotation(_ angle: Double) {
         let wasRotated = storesRotatedDimensions
         rotation = angle
@@ -20,20 +30,19 @@ extension ImageElement {
 extension EditorViewModel {
     var selectionBounds: CGRect {
         guard canEditActiveLayer, let page else { return .null }
-        var result = selectionIncludesInk ? selectedInkBounds : .null
-        guard !selectedIDs.isEmpty else { return result }
-        let ids = scopedSelectionIDs(in: page)
+        let ink = selectionIncludesInk ? selectedInkBounds : .null
+        guard !selectedIDs.isEmpty else { return ink }
+        return Self.contentBounds(of: page, ids: scopedSelectionIDs(in: page), ink: ink)
+    }
+
+    static func contentBounds(of page: PageSnapshot, ids: Set<UUID>, ink: CGRect) -> CGRect {
+        var result = ink
         for text in page.texts where ids.contains(text.id) {
             let box = RichText.bounds(text, pageHeight: page.height)
             result = result.union((text.rotation ?? 0) == 0 ? box : box.applying(RichText.rotation(text, pageHeight: page.height)))
         }
         for image in page.images where ids.contains(image.id) {
-            let box = CGRect(x: image.x, y: image.y, width: image.width, height: image.height)
-            let angle = (image.rotation ?? 0).truncatingRemainder(dividingBy: 360)
-            let size = image.storesRotatedDimensions ? CGSize(width: box.height, height: box.width) : box.size
-            let local = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
-            let transform = CGAffineTransform(rotationAngle: CGFloat(angle) * .pi / 180).concatenating(.init(translationX: box.midX, y: box.midY))
-            result = result.union(local.applying(transform))
+            result = result.union(image.selectionFrame)
         }
         for tape in page.tapes ?? [] where ids.contains(tape.id) { result = result.union(CGRect(x: tape.x, y: tape.y, width: tape.width, height: tape.height)) }
         for shape in page.shapes ?? [] where ids.contains(shape.id) {
