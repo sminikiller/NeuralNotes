@@ -55,7 +55,7 @@ final class ForegroundObjectsView: UIView {
     private var replayHiddenObjectIDs = Set<UUID>()
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        PageRenderer.drawForeground(page, package: package, in: context, hidingTextID: hiddenTextID, hidingObjectID: hiddenObjectID, hidingObjectIDs: replayHiddenObjectIDs)
+        PageRenderer.drawForeground(page, package: package, in: context, hidingTextID: hiddenTextID, hidingObjectID: hiddenObjectID, hidingObjectIDs: replayHiddenObjectIDs, displayOnly: true)
     }
     func update(_ host: CanvasHost) {
         if host.surface.page.layers != nil { isHidden = true; layer.contents = nil; return }

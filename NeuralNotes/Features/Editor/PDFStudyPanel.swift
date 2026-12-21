@@ -893,7 +893,11 @@ struct PDFStudyPanel: View {
     private var files: [String] { model.studyPDFFiles }
     var body: some View {
         VStack(spacing: 0) {
-            if clipping || conceptMode || inserting { toolHeader } else { header }
+            // Keep the PDF view and its navigation menus mounted throughout a
+            // crop, including outlines containing thousands of destinations.
+            let busy = clipping || conceptMode || inserting
+            header.opacity(busy ? 0 : 1).allowsHitTesting(!busy).accessibilityHidden(busy)
+                .overlay { if busy { toolHeader } }
             Divider()
             if searching { searchControls }
             documentView.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -930,6 +934,13 @@ struct PDFStudyPanel: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { controller.capturePosition(); positionWriter.flush() }
         }
+        .task(id: insertionID) {
+            guard let id = insertionID else { return }
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            guard insertionID == id else { return }
+            cancelSnippet()
+            error = "Il ritaglio ha richiesto troppo tempo. Riprova quando la pagina è visibile."
+        }
         .onDisappear { cancelSnippet(); opening = nil; releaseReference() }
     }
     private var toolHeader: some View {
@@ -937,13 +948,6 @@ struct PDFStudyPanel: View {
             if inserting {
                 ProgressView().controlSize(.small)
                 Text("Inserisco il ritaglio…").lineLimit(1).minimumScaleFactor(0.8)
-                    .task(id: insertionID) {
-                        guard let id = insertionID else { return }
-                        do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                        guard insertionID == id else { return }
-                        cancelSnippet()
-                        error = "Il ritaglio ha richiesto troppo tempo. Riprova quando la pagina è visibile."
-                    }
                 Spacer(minLength: 0)
                 Button("Annulla") { cancelSnippet() }
                     .frame(minHeight: 44).accessibilityIdentifier("studyCancelInsertion")
@@ -978,7 +982,7 @@ struct PDFStudyPanel: View {
                 Button { searching.toggle(); if !searching { query = "" } } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel(searching ? "Chiudi ricerca" : (showingSlides ? "Cerca nelle slide" : "Cerca nel PDF"))
                     .accessibilityIdentifier("studyPDFSearch")
-                Button { clipping.toggle(); conceptMode = false } label: { Image(systemName: "crop").frame(width: 44, height: 44).contentShape(Rectangle()).background(clipping ? Brand.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 8)) }
+                Button { clipping.toggle(); conceptMode = false } label: { Image(systemName: "crop").frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel(showingSlides ? "Ritaglia slide negli appunti" : "Ritaglia PDF negli appunti").accessibilityIdentifier("studyPDFClip")
                     .disabled(selectedFile.isEmpty || inserting || !model.canEditActiveLayer)
                 Menu {

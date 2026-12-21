@@ -116,6 +116,38 @@ final class DiagramEditingTests: XCTestCase {
             await model.performUndo(); XCTAssertEqual(model.page?.shapes?.first, shape)
         }
     }
+    @MainActor func testInsertingPhotoClearsBlockHandlesWithoutPreparingDiagramGeometry() async throws {
+        try await fixture { model in
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).pngData { output in
+                UIColor.blue.setFill(); output.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+            }
+            let file = try await model.workspace.storeImage(image)
+            let photo = ImageElement(file: file, width: 200, height: 100)
+            model.addShape(.rectangle)
+            let block = try XCTUnwrap(model.selectedObjectID)
+            model.chooseTool(.objects)
+            let host = CanvasHost(canvas: model.canvas); host.model = model
+            host.frame = .init(x: 0, y: 0, width: 768, height: 1024); host.synchronizePage(); host.layoutIfNeeded()
+            let overlay = DiagramHandlesOverlay(host: host, model: model)
+            host.diagramHandles = overlay; host.addSubview(overlay)
+            overlay.update()
+            XCTAssertNotNil(overlay.objects[block]); XCTAssertEqual(overlay.buttons.count, 4)
+
+            model.addImage(photo)
+            XCTAssertEqual(model.selectedObjectID, photo.id)
+            for _ in 0..<2 {
+                overlay.update()
+                XCTAssertTrue(overlay.objects.isEmpty)
+                XCTAssertTrue(overlay.buttons.isEmpty)
+            }
+
+            model.selectedObjectID = block; overlay.update()
+            XCTAssertNotNil(overlay.objects[block]); XCTAssertEqual(overlay.buttons.count, 4)
+            _ = try XCTUnwrap(model.createDiagramBlock(from: block, side: .right))
+            model.selectedObjectID = try XCTUnwrap(model.page?.connectors?.first?.id); overlay.update()
+            XCTAssertEqual(overlay.buttons.map(\.handle), [.from, .to, .bend])
+        }
+    }
     @MainActor func testEndpointDragReattachesAndUndoRestoresItsPreviousTarget() async throws {
         try await fixture { model in
             model.addShape(.rectangle); let first = try XCTUnwrap(model.selectedObjectID)

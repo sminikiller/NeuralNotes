@@ -77,10 +77,10 @@ enum PageRenderer {
     static func drawSingle(_ id: UUID, page: PageSnapshot, package: URL, in context: CGContext) {
         drawObject(id, objects: ObjectLookup(page), page: page, package: package, context: context, hidingTextID: nil)
     }
-    static func drawForeground(_ page: PageSnapshot, package: URL, in context: CGContext, hidingTextID: UUID? = nil, hidingObjectID: UUID? = nil, hidingObjectIDs: Set<UUID> = []) {
+    static func drawForeground(_ page: PageSnapshot, package: URL, in context: CGContext, hidingTextID: UUID? = nil, hidingObjectID: UUID? = nil, hidingObjectIDs: Set<UUID> = [], displayOnly: Bool = false) {
         let objects = ObjectLookup(page), above = Set(page.aboveInkObjects ?? [])
         for id in page.orderedObjectIDs where above.contains(id) && id != hidingObjectID && !hidingObjectIDs.contains(id) {
-            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID)
+            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID, displayOnly: displayOnly)
         }
         drawTapes(page.tapes ?? [], in: context)
     }
@@ -102,19 +102,19 @@ enum PageRenderer {
     /// Paper/PDF are deliberately outside this operation and drawn just once.
     static func drawLayerContent(_ group: LayerRenderGroup, page: PageSnapshot, package: URL,
                                  in context: CGContext, hidingObjectIDs: Set<UUID> = [],
-                                 hidingTextID: UUID? = nil, ink: (CGContext) -> Void) {
-        drawLayerUnder(group, page: page, package: package, in: context, hidingObjectIDs: hidingObjectIDs, hidingTextID: hidingTextID)
+                                 hidingTextID: UUID? = nil, displayOnly: Bool = false, ink: (CGContext) -> Void) {
+        drawLayerUnder(group, page: page, package: package, in: context, hidingObjectIDs: hidingObjectIDs, hidingTextID: hidingTextID, displayOnly: displayOnly)
         ink(context)
-        drawLayerAbove(group, page: page, package: package, in: context, hidingObjectIDs: hidingObjectIDs, hidingTextID: hidingTextID)
+        drawLayerAbove(group, page: page, package: package, in: context, hidingObjectIDs: hidingObjectIDs, hidingTextID: hidingTextID, displayOnly: displayOnly)
     }
     static func drawLayerUnder(_ group: LayerRenderGroup, page: PageSnapshot, package: URL,
-                               in context: CGContext, hidingObjectIDs: Set<UUID> = [], hidingTextID: UUID? = nil) {
+                               in context: CGContext, hidingObjectIDs: Set<UUID> = [], hidingTextID: UUID? = nil, displayOnly: Bool = false) {
         let objects = ObjectLookup(page)
         let ordinary = Set(group.ordinaryMarkupIDs), words = Set(group.wordMarkupIDs)
         drawMarkups((page.pdfMarkups ?? []).filter { ordinary.contains($0.id) }, in: context)
         func draw(_ ids: [UUID]) {
             for id in ids where !hidingObjectIDs.contains(id) {
-                drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID)
+                drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID, displayOnly: displayOnly)
             }
         }
         draw(group.underObjectIDs)
@@ -122,10 +122,10 @@ enum PageRenderer {
         draw(group.underMarkerIDs)
     }
     static func drawLayerAbove(_ group: LayerRenderGroup, page: PageSnapshot, package: URL,
-                               in context: CGContext, hidingObjectIDs: Set<UUID> = [], hidingTextID: UUID? = nil) {
+                               in context: CGContext, hidingObjectIDs: Set<UUID> = [], hidingTextID: UUID? = nil, displayOnly: Bool = false) {
         let objects = ObjectLookup(page)
         for id in group.aboveObjectIDs where !hidingObjectIDs.contains(id) {
-            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID)
+            drawObject(id, objects: objects, page: page, package: package, context: context, hidingTextID: hidingTextID, displayOnly: displayOnly)
         }
         let tapes = Set(group.tapeIDs).subtracting(hidingObjectIDs)
         drawTapes((page.tapes ?? []).filter { tapes.contains($0.id) }, in: context)

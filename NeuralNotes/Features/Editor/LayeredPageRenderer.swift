@@ -42,7 +42,7 @@ enum LayeredPageRenderer {
             autoreleasepool {
                 withContext(context) {
                     let owner = PreparedLayerOwner(group: group, page: page, package: workspace.package, drawing: drawing,
-                        bounds: bounds, scale: scale, vector: vector)
+                        bounds: bounds, scale: scale, vector: vector, displayOnly: pdfMode != .vector)
                     LayerBlendCompositor.drawGroup(opacity: group.opacity, bounds: bounds, in: context, uniqueText: vector) { owner.draw(in: $0) }
                 }
             }

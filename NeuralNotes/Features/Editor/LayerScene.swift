@@ -87,10 +87,10 @@ struct LayerScene {
         }
         try Task.checkCancellation()
         let under = hasUnder ? LayerBlendCompositor.maps(opacity: 1, bounds: bounds, scale: scale) {
-            PageRenderer.drawLayerUnder(active, page: page, package: workspace.package, in: $0, hidingObjectIDs: hiding, hidingTextID: hidingTextID)
+            PageRenderer.drawLayerUnder(active, page: page, package: workspace.package, in: $0, hidingObjectIDs: hiding, hidingTextID: hidingTextID, displayOnly: true)
         } : nil
         let over = hasOver ? LayerBlendCompositor.maps(opacity: 1, bounds: bounds, scale: scale) {
-            PageRenderer.drawLayerAbove(active, page: page, package: workspace.package, in: $0, hidingObjectIDs: hiding, hidingTextID: hidingTextID)
+            PageRenderer.drawLayerAbove(active, page: page, package: workspace.package, in: $0, hidingObjectIDs: hiding, hidingTextID: hidingTextID, displayOnly: true)
         } : nil
         guard (!hasUnder || under != nil), (!hasOver || over != nil) else { throw WorkspaceFailure.oversizedImport }
         let scene = LayerScene(fingerprint: signature, inactiveFingerprint: inactive, ownerID: owner, activeGroup: active, bounds: bounds,
@@ -130,7 +130,7 @@ struct LayerScene {
         // caller starts the next owner, even when other hosts are preparing.
         return try autoreleasepool {
             let owner = PreparedLayerOwner(group: group, page: page, package: workspace.package, drawing: value.drawing,
-                bounds: bounds, scale: scale, hiding: hiding, hidingTextID: hidingTextID)
+                bounds: bounds, scale: scale, hiding: hiding, hidingTextID: hidingTextID, displayOnly: true)
             guard let maps = LayerBlendCompositor.maps(opacity: group.opacity, bounds: bounds, scale: scale, content: { owner.draw(in: $0) }) else { throw WorkspaceFailure.oversizedImport }
             return maps
         }

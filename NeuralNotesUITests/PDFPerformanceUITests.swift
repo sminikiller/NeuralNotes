@@ -107,6 +107,56 @@ final class PDFPerformanceUITests: XCTestCase {
         }
     }
 
+    @MainActor func testExternalSnippetOntoAnnotatedPaperInFocusSurvivesTwoInsertionsAndUndo() async throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage", "--ui-pdf-fixture", "--ui-external-snippet", "--ui-light"]
+        app.launch()
+        let book = app.buttons.matching(NSPredicate(format: "label == %@", "PDF performance test")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 15))
+        book.tap(); app.buttons["openEditorButton"].tap()
+        let side = app.buttons["editorSidePDF"]
+        XCTAssertTrue(side.waitForExistence(timeout: 10)); side.tap()
+        let reader = app.descendants(matching: .any)["studyPDFView"].firstMatch
+        XCTAssertTrue(reader.waitForExistence(timeout: 15))
+        app.buttons["editorFocus"].tap()
+        let counter = app.buttons["studyPageCounter"]
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == %@", "170 di 240"), object: counter)
+        await fulfillment(of: [restored], timeout: 12)
+        let area = reader.frame
+        let notes = CGRect(x: 8, y: 96, width: area.minX - 16, height: app.frame.height - 120)
+        let target = try await waitForPixels(area.insetBy(dx: 20, dy: area.height * 0.43), app: app) { $0.yellow > 1500 }
+        XCTAssertGreaterThan(target.yellow, 1500)
+        let baseline = try pixels(notes, app: app).yellow
+        var count = baseline
+        let clip = app.buttons["studyPDFClip"]
+        for attempt in 1...2 {
+            XCTAssertTrue(clip.waitForExistence(timeout: 8))
+            clip.tap()
+            let crop = app.descendants(matching: .any)["studyPDFCropOverlay"].firstMatch
+            XCTAssertTrue(crop.waitForExistence(timeout: 5))
+            crop.coordinate(withNormalizedOffset: .init(dx: 0.83, dy: 0.54)).press(forDuration: 0.1,
+                thenDragTo: crop.coordinate(withNormalizedOffset: .init(dx: 0.17, dy: 0.46)))
+            XCTAssertTrue(clip.waitForExistence(timeout: 8))
+            let visible = try await waitForPixels(notes, app: app) { $0.yellow > count + 1500 }
+            XCTAssertGreaterThan(visible.yellow, count + 1500)
+            count = visible.yellow
+            XCTAssertEqual(counter.value as? String, "170 di 240")
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "external-snippet-170-\(attempt)"; shot.lifetime = .keepAlways; add(shot)
+        }
+        let undo = app.buttons["quickUndo"]
+        undo.tap()
+        let once = try await waitForPixels(notes, app: app) { $0.yellow < count - 1500 }
+        XCTAssertGreaterThan(once.yellow, baseline + 1500)
+        XCTAssertLessThan(once.yellow, count - 1500)
+        undo.tap()
+        let cleared = try await waitForPixels(notes, app: app) { $0.yellow <= baseline + 10 }
+        XCTAssertLessThanOrEqual(cleared.yellow, baseline + 10)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     @MainActor private func settled(_ value: String, canvas: XCUIElement) async {
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND isHittable == true", value), object: canvas)], timeout: 15)
     }

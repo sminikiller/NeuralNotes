@@ -26,19 +26,23 @@ final class DiagramHandlesOverlay: UIView {
     func update() {
         guard let host, let model, let page = model.page else { cancel(); isHidden = true; return }
         frame = host.bounds
-        let blocks = (page.shapes ?? []).filter { !$0.kind.isOpen }.count + page.texts.filter { $0.lensNote == nil }.count
+        let blocks = (page.shapes ?? []).lazy.filter { !$0.kind.isOpen }.count + page.texts.lazy.filter { $0.lensNote == nil }.count
         diagramSummary.accessibilityValue = "\(blocks) blocchi, \(page.connectors?.count ?? 0) collegamenti"
         diagramSummary.accessibilityFrameInContainerSpace = CGRect(x: 4, y: 4, width: 1, height: 1)
         if model.movingObjects && session == nil { hideControls(); return }
         guard !model.selectionPageDragMode, model.hasLease, !model.loading, !model.navigating, model.tool == .objects, model.selectedIDs.count == 1, !model.selectionIncludesInk,
               let id = model.selectedObjectID, !(page.lockedObjects ?? []).contains(id) else { hideControls(); return }
+        // A newly inserted image invalidates the diagram cache but has no
+        // diagram handles. Avoid measuring every text box just to discover that.
+        let edge = session?.isCreating == true ? nil : (session?.draft ?? model.selectedConnector)
+        guard edge != nil || page.shapes?.contains(where: { $0.id == id && !$0.kind.isOpen }) == true ||
+              page.texts.contains(where: { $0.id == id && $0.lensNote == nil }) else { hideControls(); return }
         objects = session?.objects ?? DiagramObjects.make(page)
         var positions: [(DiagramHandle, StrokeSample)] = []
-        if session?.isCreating != true, let edge = session?.draft ?? model.selectedConnector {
+        if let edge {
             positions = [(.from, ConnectorGeometry.resolve(edge.from, objects: objects)), (.to, ConnectorGeometry.resolve(edge.to, objects: objects)),
                          (.bend, edge.routing == .elbow ? edge.controlPoints?.first ?? ConnectorGeometry.midpoint(edge, objects: objects) : ConnectorGeometry.midpoint(edge, objects: objects))]
-        } else if let object = objects[id], object.connectionPoints.count == 4,
-                  page.shapes?.contains(where: { $0.id == id && !$0.kind.isOpen }) == true || page.texts.contains(where: { $0.id == id && $0.lensNote == nil }) {
+        } else if let object = objects[id], object.connectionPoints.count == 4 {
             positions = zip(DiagramSide.allCases, object.connectionPoints).map { (.create($0.0), $0.1) }
         }
         isHidden = false
@@ -53,7 +57,7 @@ final class DiagramHandlesOverlay: UIView {
         setNeedsDisplay()
     }
     private func hideControls() {
-        cancel(); buttons.forEach { $0.removeFromSuperview() }; buttons = []
+        cancel(); objects = [:]; buttons.forEach { $0.removeFromSuperview() }; buttons = []
         accessibilityElements = [diagramSummary]
         isHidden = model?.page?.connectors?.isEmpty != false
     }

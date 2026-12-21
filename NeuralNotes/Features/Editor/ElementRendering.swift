@@ -20,9 +20,9 @@ enum ElementRendering {
         if displayOnly {
             let matrix = context.ctm
             let pixels = max(target.width * hypot(matrix.a, matrix.b), target.height * hypot(matrix.c, matrix.d))
-            if let image = DocumentRenderCache.shared.displayImage(url, edit: edit, pixels: pixels) {
-                image.draw(in: target); return
-            }
+            // A failed preview must not retry at full camera resolution.
+            DocumentRenderCache.shared.displayImage(url, edit: edit, pixels: pixels)?.draw(in: target)
+            return
         }
         DocumentRenderCache.shared.croppedImage(url, crop: edit.crop, perspective: edit.perspective,
             quarterTurns: edit.quarterTurns, enhanced: edit.enhanced)?.draw(in: target)

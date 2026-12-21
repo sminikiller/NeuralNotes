@@ -248,10 +248,20 @@ final class EditorViewModel {
 
     /// PDF word marks can dominate the serialized page. Consecutive Pencil
     /// strokes usually share all metadata, including the same copy-on-write arrays.
+    func cachedHistoryBytes(for value: PageSnapshot) -> Int? {
+        guard let lastHistoryCost, lastHistoryCost.page == value else { return nil }
+        return lastHistoryCost.bytes
+    }
+    nonisolated static func encodedHistoryBytes(_ value: PageSnapshot) -> Int {
+        (try? JSONEncoder().encode(value).count) ?? 0
+    }
+    func cacheHistoryBytes(_ bytes: Int, for snapshot: PageSnapshot) {
+        lastHistoryCost = (snapshot, bytes)
+    }
     func historyMetadataBytes(_ value: PageSnapshot) -> Int {
-        if let lastHistoryCost, lastHistoryCost.page == value { return lastHistoryCost.bytes }
-        let bytes = (try? JSONEncoder().encode(value).count) ?? 0
-        lastHistoryCost = (value, bytes)
+        if let cached = cachedHistoryBytes(for: value) { return cached }
+        let bytes = Self.encodedHistoryBytes(value)
+        cacheHistoryBytes(bytes, for: value)
         return bytes
     }
     var applyingHistory = false

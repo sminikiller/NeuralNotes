@@ -26,14 +26,16 @@ struct PreparedLayerOwner {
     private let hiding: Set<UUID>
     private let hidingTextID: UUID?
     private let vector: Bool
+    private let displayOnly: Bool
     private let rootToken: UUID?
     private let metadata: PageSnapshot
 
     init(group: LayerRenderGroup, page: PageSnapshot, package: URL, drawing: PKDrawing,
          bounds: CGRect, scale: CGFloat, vector: Bool = false, transparent: Bool = false, signatures supplied: [String]? = nil,
          hot: Set<String> = [], hiding: Set<UUID> = [], hidingTextID: UUID? = nil,
-         rootToken: UUID? = nil, previous: PreparedLayerOwner? = nil) {
+         rootToken: UUID? = nil, previous: PreparedLayerOwner? = nil, displayOnly: Bool = false) {
         self.page = page; self.package = package; self.bounds = bounds; self.scale = scale
+        self.displayOnly = displayOnly
         self.hiding = hiding; self.hidingTextID = hidingTextID; self.vector = vector; self.rootToken = rootToken
         let normalized = LayerScene.fingerprint(page, owner: group.layer.id); metadata = normalized
         let reuseRoot = !vector && rootToken != nil && previous?.rootToken == rootToken && previous?.metadata == normalized &&
@@ -100,7 +102,7 @@ struct PreparedLayerOwner {
     }
     private func draw(_ leaf: Leaf, in context: CGContext, marker: CGPath? = nil, color: UIColor? = nil) {
         PageRenderer.drawLayerContent(leaf.group, page: page, package: package, in: context,
-            hidingObjectIDs: hiding, hidingTextID: hidingTextID) { target in
+            hidingObjectIDs: hiding, hidingTextID: hidingTextID, displayOnly: displayOnly) { target in
             leaf.prepared?.drawMarkers(in: target)
             if let marker, let color {
                 target.saveGState(); target.setBlendMode(.multiply); target.setAlpha(color.cgColor.alpha)

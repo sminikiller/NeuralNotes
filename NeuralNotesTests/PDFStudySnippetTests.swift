@@ -6,6 +6,17 @@ import PencilKit
 import NeuralNotesCore
 @testable import NeuralNotes
 
+// Model a synchronous page save or index rebuild already running on the writer.
+// The timeout is only a safety release. A passing insertion must finish while
+// the gate is still closed, without depending on test-machine speed.
+private extension DocumentWorkspace {
+    func holdWriterForSnippet(_ ready: AsyncStream<Void>.Continuation, until gate: DispatchSemaphore) -> Bool {
+        ready.yield()
+        ready.finish()
+        return gate.wait(timeout: .now() + 10) == .success
+    }
+}
+
 final class PDFStudySnippetTests: XCTestCase {
     @MainActor private func source() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("snippet-\(UUID()).pdf")
@@ -96,6 +107,76 @@ final class PDFStudySnippetTests: XCTestCase {
         differentPage.id = UUID()
         XCTAssertNil(page.appendedPaperDamage(since: differentPage))
         _ = await model.close()
+    }
+
+    @MainActor func testVisibleSnippetCommitsWhileWriterIsBusyThenSurvivesReopening() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        let store = try NativeDocumentStore(root: root)
+        try store.create(manifest)
+        let workspace = DocumentWorkspace(package: store.packageURL(for: manifest.documentID), documentID: manifest.documentID, notebookID: manifest.notebookID)
+        let model = EditorViewModel(workspace: workspace)
+        await model.open()
+        let page = try XCTUnwrap(model.page)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 1200), format: format).image {
+            UIColor.systemIndigo.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
+        }
+        let request = PDFSnippetRequest(url: root.appendingPathComponent("not-opened.pdf"), index: 169,
+            bounds: CGRect(x: 30, y: 40, width: 400, height: 300), pageSize: CGSize(width: 600, height: 800),
+            source: .visible(.init(image: try XCTUnwrap(image.cgImage))))
+        let gate = DispatchSemaphore(value: 0)
+        let (ready, signal) = AsyncStream<Void>.makeStream()
+        let occupied = Task.detached { await workspace.holdWriterForSnippet(signal, until: gate) }
+        for await _ in ready { break }
+        do {
+            defer { gate.signal() }
+            try await model.insertPDFSnippet(request)
+            XCTAssertEqual(model.page?.images.count, 1)
+            XCTAssertTrue(model.canUndo)
+            XCTAssertEqual(model.selectedObjectID, model.page?.images.first?.id)
+            XCTAssertEqual(model.cachedHistoryBytes(for: page), try JSONEncoder().encode(page).count)
+        }
+        let released = await occupied.value
+        XCTAssertTrue(released, "The crop waited behind unrelated work on the document writer")
+        let inserted = try XCTUnwrap(model.page?.images.first)
+        let saved = try XCTUnwrap(UIImage(contentsOfFile: workspace.package.appendingPathComponent(inserted.file).path)?.cgImage)
+        XCTAssertEqual(saved.width, 1600); XCTAssertEqual(saved.height, 1200)
+        await model.performUndo(); XCTAssertEqual(model.page?.images, [])
+        await model.performRedo(); XCTAssertEqual(model.page?.images, [inserted])
+        let closed = await model.close(); XCTAssertTrue(closed)
+        let next = EditorViewModel(workspace: workspace)
+        await next.open()
+        XCTAssertEqual(next.page?.id, page.id)
+        XCTAssertEqual(next.page?.images, [inserted])
+        let finished = await next.close(); XCTAssertTrue(finished)
+    }
+
+    @MainActor func testStagedSnippetCancellationLeavesNoPartialImageOrReference() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = DocumentManifest(documentID: UUID(), notebookID: UUID())
+        let store = try NativeDocumentStore(root: root)
+        try store.create(manifest)
+        let package = store.packageURL(for: manifest.documentID)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 64)).image { _ in }
+        let request = PDFSnippetRequest(url: root.appendingPathComponent("unused.pdf"), index: 1,
+            bounds: CGRect(x: 0, y: 0, width: 100, height: 64), pageSize: CGSize(width: 600, height: 800),
+            source: .visible(.init(image: try XCTUnwrap(image.cgImage))))
+        let staged = try await PDFSnippetRenderer().stage(request, package: package, page: PageSnapshot(), cachedBytes: nil)
+        defer { staged.discard() }
+        XCTAssertFalse(staged.directory.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(package.standardizedFileURL.resolvingSymlinksInPath().path + "/"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.temporaryURL.path))
+        let operation = Task { @MainActor in try staged.install(in: package) }
+        operation.cancel()
+        do {
+            _ = try await operation.value
+            XCTFail("Cancelled clip was moved to the notebook")
+        } catch is CancellationError { }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: package.appendingPathComponent(staged.file).path))
+        staged.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.directory.path))
     }
 
     @MainActor func testUnavailableAndCancelledViewportClipsCannotInsertAGhostOrFallBackToTheFile() async throws {

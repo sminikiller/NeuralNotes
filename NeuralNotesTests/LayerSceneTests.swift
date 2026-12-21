@@ -100,6 +100,52 @@ final class LayerSceneTests: XCTestCase {
             host.layeredScene.reset(); XCTAssertFalse(host.layeredScene.isReady); XCTAssertEqual(host.layeredScene.cachedBytes, 0)
         }
     }
+    @MainActor func testAdjustedPhotoUsesBoundedPreviewsInLayerMapsAndForegroundButFullResolutionOnExport() async throws {
+        try await fixture { model, owner in
+            let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+            let source = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1200), format: format).image {
+                UIColor.green.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 2000, height: 1200))
+            }
+            let data = try XCTUnwrap(source.pngData())
+            let file = try await model.workspace.storeImage(data)
+            let url = model.workspace.package.appendingPathComponent(file)
+            var photo = ImageElement(file: file, width: 60, height: 100)
+            photo.x = 70; photo.y = 50; photo.layerID = owner
+            photo.perspective = PerspectiveQuad(topLeft: .init(x: 0.25, y: 0.25), topRight: .init(x: 0.75, y: 0.25),
+                bottomRight: .init(x: 0.75, y: 0.75), bottomLeft: .init(x: 0.25, y: 0.75))
+            photo.photoQuarterTurns = 1
+            photo.crop = NormalizedCrop(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+            var page = try XCTUnwrap(model.page)
+            page.images = [photo]
+            let cache = DocumentRenderCache.shared, before = cache.originalImageOpens
+            let bounds = CGRect(x: 0, y: 0, width: 200, height: 200)
+            let active = try await LayerScene.prepare(page: page, owner: owner, workspace: model.workspace,
+                bounds: bounds, requestedScale: 1, budget: LayerScene.fallbackBudget)
+            let under = try XCTUnwrap(active.under)
+            XCTAssertGreaterThan(try self.pixel(under.screen, y: 100)[1], 200)
+            page.aboveInkObjects = [photo.id]
+            let front = try await LayerScene.prepare(page: page, owner: owner, workspace: model.workspace,
+                bounds: bounds, requestedScale: 1, budget: LayerScene.detailBudget)
+            let over = try XCTUnwrap(front.over)
+            XCTAssertGreaterThan(try self.pixel(over.screen, y: 100)[1], 200)
+            _ = try await LayerScene.prepare(page: page, owner: page.id, workspace: model.workspace,
+                bounds: bounds, requestedScale: 1, budget: LayerScene.fallbackBudget)
+            let foreground = ForegroundObjectsView(frame: bounds)
+            foreground.package = model.workspace.package; foreground.page = page
+            let painted = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in foreground.draw(bounds) }
+            XCTAssertGreaterThan(try self.pixel(painted, y: 100)[1], 200)
+            let preview = try XCTUnwrap(cache.displayImage(url, edit: photo.photoAdjustment, pixels: 100))
+            XCTAssertEqual(preview.size.height, 320, accuracy: 2)
+            XCTAssertEqual(preview.size.width, 192, accuracy: 2)
+            XCTAssertEqual(cache.originalImageOpens, before)
+
+            _ = try await LayeredPageRenderer.image(page: page, workspace: model.workspace)
+            XCTAssertGreaterThan(cache.originalImageOpens, before)
+            let export = try XCTUnwrap(cache.croppedImage(url, crop: photo.photoAdjustment.crop, perspective: photo.perspective, quarterTurns: 1))
+            XCTAssertEqual(export.size.height, 500, accuracy: 2)
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+    }
     @MainActor func testCachedMapsReuseInactiveOwnersAcrossActiveMetadataAndLocksButIncludeGroupOpacity() async throws {
         try await fixture { model, owner in
             var page = try XCTUnwrap(model.page)

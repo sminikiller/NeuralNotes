@@ -216,7 +216,7 @@ enum DocumentServices {
         return UIGraphicsImageRenderer(bounds: bounds, format: format).image { result in
             PageRenderer.draw(page, package: workspace.package, in: result.cgContext, pdfMode: pdfMode)
             LegibleInkRenderer.draw(drawing, in: result.cgContext, bounds: bounds, scale: format.scale)
-            PageRenderer.drawForeground(page, package: workspace.package, in: result.cgContext)
+            PageRenderer.drawForeground(page, package: workspace.package, in: result.cgContext, displayOnly: pdfMode != .vector)
         }
     }
 

@@ -232,7 +232,7 @@ final class LayerSceneView: UIView {
                     let token = sourceToken ?? (recognitionBaseline != nil ? recognitionToken : model.inkGestureGeneration)
                     ownerProgram = PreparedLayerOwner(group: group, page: page, package: host.surface.package,
                         drawing: override ?? recognitionBaseline ?? host.canvas.drawing, bounds: bounds, scale: scale,
-                        hiding: hiding, hidingTextID: hidingTextID, rootToken: appending ? token : nil, previous: ownerProgram)
+                        hiding: hiding, hidingTextID: hidingTextID, rootToken: appending ? token : nil, previous: ownerProgram, displayOnly: true)
                     ownerProgramPage = signature; ownerProgramToken = generation; ownerProgramLocalToken = inkGeneration
                     ownerProgramBounds = bounds; ownerProgramScale = scale
                     ownerProgramHidden = hiding; ownerProgramTextID = hidingTextID

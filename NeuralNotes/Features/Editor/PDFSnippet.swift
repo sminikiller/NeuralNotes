@@ -1,4 +1,5 @@
 import UIKit
+import OSLog
 import PDFKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -37,6 +38,8 @@ struct PDFSnippetRequest: Sendable {
 /// The immutable bitmap can be shared with the PNG encoder and the display cache.
 struct PDFSnippetPixels: @unchecked Sendable {
     let image: CGImage
+    // Static milestones only. No document paths, content or notebook identifiers.
+    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NeuralNotes", category: "PDFSnippet")
 
     static func scale(for size: CGSize, preferred: CGFloat) -> CGFloat? {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
@@ -58,6 +61,7 @@ struct PDFSnippetPixels: @unchecked Sendable {
         var complete = false
         // Capture just the scroll viewport. The document view can be thousands
         // of pages tall, and the selection border is its sibling, outside it.
+        log.notice("Capturing visible region")
         let result = UIGraphicsImageRenderer(size: rect.size, format: format).image { output in
             output.cgContext.setFillColor(UIColor.white.cgColor)
             output.cgContext.fill(CGRect(origin: .zero, size: rect.size))
@@ -65,47 +69,94 @@ struct PDFSnippetPixels: @unchecked Sendable {
             complete = viewport.drawHierarchy(in: bounds, afterScreenUpdates: false)
         }
         guard complete, let image = result.cgImage else { return nil }
+        log.notice("Viewport captured")
         return Self(image: image)
     }
 }
 
 enum PDFSnippetError: LocalizedError {
-    case unavailable
+    case unavailable, encoding
     var errorDescription: String? {
-        "Il ritaglio non è ancora visibile per intero. Attendi che la pagina sia caricata e riprova."
+        switch self {
+        case .unavailable: return "Il ritaglio non è ancora visibile per intero. Attendi che la pagina sia caricata e riprova."
+        case .encoding: return "Non è stato possibile salvare l’immagine. Controlla lo spazio disponibile e riprova."
+        }
     }
 }
 
 actor PDFSnippetRenderer {
     static let shared = PDFSnippetRenderer()
-    struct Prepared: Sendable {
-        let pixels: PDFSnippetPixels
-        let png: Data
+    private func pixels(for request: PDFSnippetRequest) throws -> PDFSnippetPixels {
+        try Task.checkCancellation()
+        switch request.source {
+        case .visible(let captured):
+            // Never reopen a large PDF or PowerPoint for an interactive crop.
+            guard let captured else { throw PDFSnippetError.unavailable }
+            return captured
+        case .file:
+            return try renderFile(request)
+        }
+    }
+
+    private func write(_ pixels: PDFSnippetPixels, to output: CGImageDestination?) throws {
+        try Task.checkCancellation()
+        guard let output else { throw PDFSnippetError.encoding }
+        CGImageDestinationAddImage(output, pixels.image, nil)
+        guard CGImageDestinationFinalize(output) else { throw PDFSnippetError.encoding }
+        try Task.checkCancellation()
     }
 
     func render(_ request: PDFSnippetRequest) throws -> Data {
-        try prepare(request).png
+        try autoreleasepool {
+            let pixels = try self.pixels(for: request)
+            let data = NSMutableData()
+            try write(pixels, to: CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+            return data as Data
+        }
     }
 
-    func prepare(_ request: PDFSnippetRequest) throws -> Prepared {
-        try Task.checkCancellation()
-        return try autoreleasepool {
-            let pixels: PDFSnippetPixels
-            switch request.source {
-            case .visible(let captured):
-                // Never fall back to decoding a second copy of a heavy document.
-                guard let captured else { throw PDFSnippetError.unavailable }
-                pixels = captured
-            case .file:
-                pixels = try renderFile(request)
+    struct Staged: Sendable {
+        let pixels: PDFSnippetPixels
+        let file: String
+        let directory: URL
+        let historyBytes: Int
+        var temporaryURL: URL { directory.appendingPathComponent("snippet.png") }
+        func discard() { try? FileManager.default.removeItem(at: directory) }
+
+        /// Only a same-volume rename after the editor has checked its lease,
+        /// page and layer. No partially encoded file is visible to a backup.
+        func install(in package: URL) throws -> URL {
+            let destination = try NativeArchive.fileURL(file, in: package)
+            try Task.checkCancellation()
+            try FileManager.default.moveItem(at: temporaryURL, to: destination)
+            return destination
+        }
+    }
+
+    // A visible crop gets its own worker. Neither a file render nor a long
+    // save/index pass on DocumentWorkspace can hold up the handoff to the page.
+    func stage(_ request: PDFSnippetRequest, package: URL, page: PageSnapshot, cachedBytes: Int?) throws -> Staged {
+        let pixels = try autoreleasepool { try self.pixels(for: request) }
+        let file = "images/\(UUID()).png"
+        let manager = FileManager.default
+        let directory = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                        appropriateFor: package, create: true)
+        do {
+            // Write directly to disk. Don't hold a second copy of the encoded
+            // PNG while sizing the undo entry for a large annotated page.
+            let temporaryURL = directory.appendingPathComponent("snippet.png")
+            try autoreleasepool {
+                try write(pixels, to: CGImageDestinationCreateWithURL(temporaryURL as CFURL, UTType.png.identifier as CFString, 1, nil))
             }
+            guard let bytes = try temporaryURL.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  bytes > 0, bytes <= 100 * 1024 * 1024 else { throw WorkspaceFailure.oversizedImport }
+            PDFSnippetPixels.log.notice("Image staged")
+            let cost = cachedBytes ?? EditorViewModel.encodedHistoryBytes(page)
             try Task.checkCancellation()
-            let data = NSMutableData()
-            guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { throw PDFImportFailure.unreadable }
-            CGImageDestinationAddImage(output, pixels.image, nil)
-            guard CGImageDestinationFinalize(output) else { throw PDFImportFailure.unreadable }
-            try Task.checkCancellation()
-            return Prepared(pixels: pixels, png: data as Data)
+            return Staged(pixels: pixels, file: file, directory: directory, historyBytes: cost)
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
         }
     }
 
@@ -209,36 +260,44 @@ final class PDFSnippetOverlay: UIView {
 @MainActor
 extension EditorViewModel {
     func insertPDFSnippet(_ request: PDFSnippetRequest) async throws {
-        guard let destination = page?.id, readyForExcerpt else { throw CocoaError(.userCancelled) }
+        guard readyForExcerpt else { throw CocoaError(.userCancelled) }
         try Task.checkCancellation()
-        // Stop an idle indexing/backup pass before queuing the image write on
-        // the same workspace actor. A successful save schedules it again.
+        let box = request.bounds.intersection(CGRect(origin: .zero, size: request.pageSize))
+        guard !box.isEmpty, box.width.isFinite, box.height.isFinite else { throw PDFSnippetError.unavailable }
         cancelMaintenance()
         defer { if hasLease && !dirty && !saving { scheduleMaintenance() } }
         endTextEdit()
+        guard let snapshot = page else { throw CocoaError(.userCancelled) }
         let owner = drawingLayerID
-        let prepared = try await PDFSnippetRenderer.shared.prepare(request)
+        let renderer: PDFSnippetRenderer
+        switch request.source {
+        case .visible: renderer = PDFSnippetRenderer()
+        case .file: renderer = .shared
+        }
+        let staged = try await renderer.stage(request, package: workspace.package, page: snapshot,
+                                               cachedBytes: cachedHistoryBytes(for: snapshot))
+        defer { staged.discard() }
         try Task.checkCancellation()
-        guard page?.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
+        guard let current = page, current.id == snapshot.id, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
             throw CocoaError(.userCancelled)
         }
-        // The renderer already produced an upright, bounded PNG. Importing it
-        // as a camera photo would decode and encode those same pixels again.
-        let file = try await workspace.storeImage(prepared.png)
-        try Task.checkCancellation()
-        guard let current = page, current.id == destination, drawingLayerID == owner, readyForExcerpt, editingTextID == nil else {
-            throw CocoaError(.userCancelled)
-        }
+        PDFSnippetPixels.log.notice("Placing image")
         let area = excerptArea(on: current)
-        let box = request.bounds.intersection(CGRect(origin: .zero, size: request.pageSize))
         let scale = min(2, min(520, area.width * 0.94) / box.width, area.height * 0.94 / box.height)
         let size = CGSize(width: box.width * scale, height: box.height * scale)
         let origin = excerptOrigin(size, in: area, on: current)
-        var element = ImageElement(file: file, width: size.width, height: size.height)
+        var element = ImageElement(file: staged.file, width: size.width, height: size.height)
         element.x = origin.x; element.y = origin.y
-        DocumentRenderCache.shared.primeSnippet(prepared.pixels.image, at: workspace.package.appendingPathComponent(file))
+        let installed = try staged.install(in: workspace.package)
+        cacheHistoryBytes(staged.historyBytes, for: snapshot)
+        DocumentRenderCache.shared.primeSnippet(staged.pixels.image, at: workspace.package.appendingPathComponent(staged.file))
         chooseTool(.objects)
         addImage(element)
+        guard page?.images.contains(where: { $0.id == element.id }) == true else {
+            try? FileManager.default.removeItem(at: installed)
+            throw CocoaError(.userCancelled)
+        }
+        PDFSnippetPixels.log.notice("Image committed to page")
     }
 
     @discardableResult
@@ -282,10 +341,12 @@ extension EditorViewModel {
         }
         // Layout is only a placement hint. Avoid decoding megabytes of rich
         // text on the main thread just to find a free position for a picture.
-        var textBudget = 128 * 1024
+        var textBudget = 16 * 1024
         for text in page.texts where text.y < area.maxY && text.x < area.maxX && text.x + text.width > area.minX {
-            let cost = max(2048, text.rtf?.count ?? text.text.utf8.count)
-            if cost <= textBudget {
+            let cost = max(2048, text.text.utf8.count)
+            // A small RTF stream can expand into a large embedded image.
+            // Reserve its column instead of decoding attachments for placement.
+            if text.rtf == nil, cost <= textBudget {
                 textBudget -= cost
                 frames.append(RichText.bounds(text, pageHeight: page.height))
             } else {

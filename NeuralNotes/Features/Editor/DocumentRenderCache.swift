@@ -20,6 +20,7 @@ final class DocumentRenderCache {
         latestSnippet = image
     }
     private(set) var pdfOpens = 0
+    private(set) var originalImageOpens = 0
     init() { pdfs.countLimit = 6; images.totalCostLimit = 32 * 1024 * 1024; crops.totalCostLimit = 64 * 1024 * 1024; crops.countLimit = 12 }
     private final class PDFBox { let value: CGPDFDocument; init(_ value: CGPDFDocument) { self.value = value } }
     func pdf(_ url: URL) -> CGPDFDocument? {
@@ -30,6 +31,7 @@ final class DocumentRenderCache {
     func image(_ url: URL) -> UIImage? {
         if let cached = images.object(forKey: url as NSURL) { return cached }
         guard let image = UIImage(contentsOfFile: url.path) else { return nil }
+        originalImageOpens += 1
         images.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.scale * image.size.height * image.scale) * 4)
         return image
     }
@@ -62,22 +64,39 @@ final class DocumentRenderCache {
         }
         let key = "display|\(limit)|\(url.path)|\(suffix)" as NSString
         if let cached = crops.object(forKey: key) { return cached }
-        let result: UIImage?
-        if plain, let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-               kCGImageSourceCreateThumbnailFromImageAlways: true,
-               kCGImageSourceCreateThumbnailWithTransform: true,
-               kCGImageSourceShouldCacheImmediately: true,
-               kCGImageSourceThumbnailMaxPixelSize: limit
-           ] as CFDictionary) {
-            result = UIImage(cgImage: thumbnail)
-        } else {
-            guard let original = image(url) else { return nil }
-            result = PhotoPerspective.render(original, adjustment: edit, maxDimension: CGFloat(limit))
-        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let inputLimit = plain ? limit : previewInputLimit(source, edit: edit, output: limit)
+        // ImageIO normalizes EXIF once. The quad and crop both refer to upright pixels.
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: inputLimit
+        ] as CFDictionary) else { return nil }
+        let upright = UIImage(cgImage: thumbnail)
+        let result = plain ? upright : PhotoPerspective.render(upright, adjustment: edit, maxDimension: CGFloat(limit))
         guard let result, let cg = result.cgImage else { return nil }
         crops.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height)
         return result
+    }
+
+    /// A small crop needs more source samples than its final display size.
+    /// Bound the intermediate bitmap even for a tiny quad on a camera original.
+    private func previewInputLimit(_ source: CGImageSource, edit: PhotoAdjustment, output: Int) -> Int {
+        guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (info[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let height = (info[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              width > 0, height > 0 else { return output }
+        let orientation = (info[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let sideways = (5...8).contains(orientation)
+        let size = PerspectiveQuad.Size(width: sideways ? height : width, height: sideways ? width : height)
+        let corrected = edit.perspective?.outputSize(for: size) ?? size
+        let rotated = !edit.quarterTurns.isMultiple(of: 2)
+        let croppedWidth = (rotated ? corrected.height : corrected.width) * edit.crop.width
+        let croppedHeight = (rotated ? corrected.width : corrected.height) * edit.crop.height
+        let needed = Double(output) * max(width, height) / max(1, croppedWidth, croppedHeight)
+        let budget = min(4096, sqrt(3072.0 * 3072.0 * max(width, height) / min(width, height)))
+        return max(output, Int(min(budget, ceil(needed))))
     }
     func clear() { pdfs.removeAllObjects(); images.removeAllObjects(); crops.removeAllObjects(); PDFRasterCache.shared.clear(); DiagramObjects.clear(); DiagramLabels.clear() }
 }
