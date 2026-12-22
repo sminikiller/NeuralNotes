@@ -17,24 +17,47 @@ print(apps[0])
 PY
 )"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-simulator_id="$(xcrun simctl list devices available --json | python3 -c '
+simulator_info="$(xcrun simctl list --json | python3 -c '
 import json, sys
-groups = json.load(sys.stdin)["devices"]
-preferred = [d for runtime, group in groups.items() if "iOS-18-5" in runtime for d in group
+from pathlib import Path
+inventory = json.load(sys.stdin)
+groups = inventory["devices"]
+ios185 = "com.apple.CoreSimulator.SimRuntime.iOS-18-5"
+preferred = [d for runtime, group in groups.items() if runtime == ios185 for d in group
              if d.get("isAvailable") and "iPad" in d["name"]]
 devices = preferred or [d for group in groups.values() for d in group
                        if d.get("isAvailable") and "iPad" in d["name"]]
 devices.sort(key=lambda d: ("10th generation" not in d["name"], d.get("state") != "Booted"))
 if not devices:
     sys.exit("No available iPad simulator")
-print(devices[0]["udid"])
+# WebKit bug 293831: the 18.5 simulator lacks the link to libswiftWebKit
+# in /usr/lib/swift. Use only its own runtime for this single launch.
+fallback = ""
+if preferred:
+    runtime = next((r for r in inventory["runtimes"] if r["identifier"] == ios185), {})
+    root = runtime.get("runtimeRoot")
+    if not root and runtime.get("bundlePath"):
+        root = Path(runtime["bundlePath"]) / "Contents/Resources/RuntimeRoot"
+    if root:
+        swift = Path(root) / "System/Cryptexes/OS/usr/lib/swift"
+        if swift.is_absolute() and swift.is_dir():
+            fallback = str(swift)
+print(devices[0]["udid"], fallback, sep="|")
 ')"
+IFS="|" read -r simulator_id swift_fallback <<< "$simulator_info"
 echo "App Playground launch: bundle=$bundle_id simulator=$simulator_id"
 xcrun simctl boot "$simulator_id" || true
 xcrun simctl bootstatus "$simulator_id" -b
 xcrun simctl install "$simulator_id" "$app"
 status=0
-launch="$(xcrun simctl launch --terminate-running-process \
+if [[ -n "$swift_fallback" ]]; then
+  echo "Using the iOS 18.5 simulator WebKit fallback for this launch."
+fi
+launch="$(
+  if [[ -n "$swift_fallback" ]]; then
+    export SIMCTL_CHILD_DYLD_FALLBACK_LIBRARY_PATH="$swift_fallback"
+  fi
+  xcrun simctl launch --terminate-running-process \
   --stdout="$evidence/stdout.log" --stderr="$evidence/stderr.log" \
   "$simulator_id" "$bundle_id" 2>&1)" || status=$?
 printf '%s\n' "$launch" | tee "$evidence/launch.log"
