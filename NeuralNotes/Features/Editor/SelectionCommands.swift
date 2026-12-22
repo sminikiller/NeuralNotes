@@ -294,7 +294,7 @@ extension EditorViewModel {
 
     func placePastedText(_ text: inout TextElement, on page: PageSnapshot) {
         text.x = min(max(0, text.x), max(0, page.width - text.width))
-        let height = RichText.bounds(text, pageHeight: max(page.height, text.y + page.height)).height
+        let height = Double(RichText.bounds(text, pageHeight: max(page.height, text.y + page.height)).height)
         let limit = max(0, page.height - height)
         let start = min(max(0, text.y), limit)
         let right = text.x + text.width, left = text.x
@@ -302,9 +302,10 @@ extension EditorViewModel {
             .map { RichText.bounds($0, pageHeight: page.height) }.sorted { $0.minY < $1.minY }
         func freePosition(from y: Double) -> Double? {
             var next = y
-            for box in obstacles where box.maxY + 8 > next {
-                if next + height + 8 <= box.minY { break }
-                next = box.maxY + 8
+            let gap = 8.0
+            for box in obstacles where Double(box.maxY) + gap > next {
+                if next + height + gap <= Double(box.minY) { break }
+                next = Double(box.maxY) + gap
             }
             return next <= limit ? next : nil
         }
