@@ -540,9 +540,11 @@ final class EditorQuickActionsUITests: XCTestCase {
         app.buttons["editorFitPage"].tap()
     }
     @MainActor
-    private func openEditor(_ app: XCUIApplication) {
+    private func openEditor(_ app: XCUIApplication, appearance: String? = nil) {
         continueAfterFailure = false
-        app.launchArguments = ["--ui-testing", "--reset-ui-storage"]; app.launch()
+        app.launchArguments = ["--ui-testing", "--reset-ui-storage"]
+        if let appearance { app.launchArguments.append(appearance) }
+        app.launch()
         let create = app.buttons["newNotebookButton"]; XCTAssertTrue(create.waitForExistence(timeout: 10)); create.tap()
         let name = app.textFields["notebookNameField"]; XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap(); name.typeText("Editor test"); app.buttons["saveNotebookButton"].tap()
@@ -697,7 +699,7 @@ final class EditorQuickActionsUITests: XCTestCase {
         let device = XCUIDevice.shared, previous = device.orientation
         device.orientation = .landscapeLeft
         defer { device.orientation = previous }
-        let app = XCUIApplication(); openEditor(app)
+        let app = XCUIApplication(); openEditor(app, appearance: "--ui-light")
 
         @MainActor func insertPhrase() {
             app.buttons["editorAddText"].tap()
@@ -754,7 +756,7 @@ final class EditorQuickActionsUITests: XCTestCase {
 
     @MainActor
     func testNotebookSearchFiltersAndReplacesOldResults() {
-        let app = XCUIApplication(); openEditor(app)
+        let app = XCUIApplication(); openEditor(app, appearance: "--ui-dark")
         app.buttons["editorAddText"].tap()
         let input = app.textViews["pageTextInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 8))
@@ -771,6 +773,7 @@ final class EditorQuickActionsUITests: XCTestCase {
         let result = app.buttons["documentSearchHit-0"]
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         XCTAssertTrue(result.label.localizedCaseInsensitiveContains("cinetica"))
+        XCTAssertTrue(result.label.contains("Pagina 1 · Testo"), result.label)
         let filter = app.buttons["documentSearchFilter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 8)); filter.tap()
         let pdf = app.buttons["PDF"].firstMatch

@@ -61,19 +61,24 @@ actor PDFTextReader {
         try Task.checkCancellation()
         let key = "\(url.path)|\(index)|\(pageWidth)|\(pageHeight)"
         if let cached = wordCache[key] { return cached }
+        guard let (page, transform) = geometry(url: url, index: index, width: pageWidth, height: pageHeight) else { return [] }
+        let words: [PageWord] = autoreleasepool { Self.words(of: page, transform: transform) }
+        wordCache[key] = words; wordOrder.removeAll { $0 == key }; wordOrder.append(key)
+        if wordOrder.count > 40 { wordCache[wordOrder.removeFirst()] = nil }
+        return words
+    }
+
+    private func geometry(url: URL, index: Int, width pageWidth: Double, height pageHeight: Double) -> (PDFPage, CGAffineTransform)? {
         if file != url || document == nil || reads >= 32 {
             document = nil; file = url; reads = 0
             document = PDFDocument(url: url)
         }
         guard let document, !document.isLocked, index >= 0, index < document.pageCount, let page = document.page(at: index),
-              pageWidth > 0, pageHeight > 0, let reference = page.pageRef else { return [] }
+              pageWidth > 0, pageHeight > 0, let reference = page.pageRef else { return nil }
         reads += 1
         let transform = reference.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight), rotate: 0, preserveAspectRatio: true)
             .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: pageHeight))
-        let words: [PageWord] = autoreleasepool { Self.words(of: page, transform: transform) }
-        wordCache[key] = words; wordOrder.removeAll { $0 == key }; wordOrder.append(key)
-        if wordOrder.count > 40 { wordCache[wordOrder.removeFirst()] = nil }
-        return words
+        return (page, transform)
     }
 
     private static func words(of page: PDFPage, transform: CGAffineTransform) -> [PageWord] {
@@ -102,8 +107,38 @@ actor PDFTextReader {
     /// Boxes in notebook coordinates, one per line of the chosen match.
     func matches(_ query: String, url: URL, index: Int, pageWidth: Double, pageHeight: Double,
                  occurrence: Int? = nil) throws -> [CGRect] {
-        let words = try words(url: url, index: index, pageWidth: pageWidth, pageHeight: pageHeight)
-        return PageWords.matchingRects(query, in: words, occurrence: occurrence)
+        guard let occurrence else {
+            let words = try words(url: url, index: index, pageWidth: pageWidth, pageHeight: pageHeight)
+            return PageWords.matches(query, in: words).flatMap { PageWords.lineRects($0, in: words) }
+        }
+        try Task.checkCancellation()
+        guard occurrence >= 0, !query.isEmpty,
+              let (page, transform) = geometry(url: url, index: index, width: pageWidth, height: pageHeight) else { return [] }
+        // Literal results refer to the unjoined PDF text. The Lens deliberately
+        // merges hyphenated words and spaces, which can add earlier occurrences.
+        // Look up geometry only for the chosen match, even on a dense page.
+        return try autoreleasepool {
+            guard let string = page.string else { return [] }
+            let source = String(string.prefix(20_000)) as NSString
+            var start = 0
+            for position in 0...occurrence {
+                try Task.checkCancellation()
+                let range = source.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                         range: NSRange(location: start, length: source.length - start), locale: .current)
+                guard range.location != NSNotFound, range.length > 0 else { return [] }
+                start = NSMaxRange(range)
+                if position == occurrence {
+                    guard start <= page.numberOfCharacters else { return [] }
+                    var box = CGRect.null
+                    for offset in range.location..<start {
+                        let glyph = page.characterBounds(at: offset)
+                        if !glyph.isNull, !glyph.isInfinite, !glyph.isEmpty { box = box.union(glyph) }
+                    }
+                    return box.isNull ? [] : [box.applying(transform)]
+                }
+            }
+            return []
+        }
     }
 }
 

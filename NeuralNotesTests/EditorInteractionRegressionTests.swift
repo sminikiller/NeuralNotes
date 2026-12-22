@@ -278,6 +278,19 @@ final class EditorInteractionRegressionTests: XCTestCase {
     }
 
     @MainActor func testDocumentSearchCentersSelectedPDFLineAfterTwoMatchesOnFirstLine() async throws {
+        try await assertPDFSearchCentersBottomLine(after: ["Energia ed energia"], selecting: 1,
+                                                   wordMatches: [[0], [2], [3]])
+    }
+
+    @MainActor func testFirstLiteralPDFResultSkipsEarlierHyphenatedWord() async throws {
+        // The Lens joins the two words at the top. Only the bottom line matches the literal index.
+        try await assertPDFSearchCentersBottomLine(after: ["ener-", "gia"], selecting: 0,
+                                                   wordMatches: [[0, 1], [2]])
+    }
+
+    @MainActor private func assertPDFSearchCentersBottomLine(after lines: [String], selecting index: Int,
+                                                            wordMatches: [[Int]], file: StaticString = #filePath,
+                                                            line: UInt = #line) async throws {
         try await fixture { model, host in
             let page = try XCTUnwrap(model.page)
             let path = "attachments/repeated-search.pdf"
@@ -288,10 +301,17 @@ final class EditorInteractionRegressionTests: XCTestCase {
             try UIGraphicsPDFRenderer(bounds: sheet).writePDF(to: url) { context in
                 context.beginPage()
                 let font = UIFont.systemFont(ofSize: 24)
-                ("Energia ed energia" as NSString).draw(at: CGPoint(x: 110, y: 64), withAttributes: [.font: font])
+                for (row, value) in lines.enumerated() {
+                    let origin = CGPoint(x: 110, y: 64 + CGFloat(row) * 40)
+                    (value as NSString).draw(at: origin, withAttributes: [.font: font])
+                }
                 ("Energia finale" as NSString).draw(at: bottom, withAttributes: [.font: font])
             }
             let text = try await PDFTextReader.shared.text(url: url, index: 0)
+            let request = try XCTUnwrap(LibrarySearchRequest(inDocument: "energia", kind: .pdf))
+            let words = try await PDFTextReader.shared.words(url: url, index: 0, pageWidth: page.width, pageHeight: page.height)
+            XCTAssertEqual(PageWords.matches(request.text, in: words), wordMatches,
+                           "Unexpected PDF text layer: \(text.debugDescription)", file: file, line: line)
             model.mutatePage("PDF") { $0.pdfFile = path; $0.pdfIndex = 0; $0.recognizedText = text }
             let saved = await model.flush()
             XCTAssertTrue(saved)
@@ -299,18 +319,18 @@ final class EditorInteractionRegressionTests: XCTestCase {
             let stored = try XCTUnwrap(model.page)
             await PDFRasterCache.shared.preparePreview(page: stored, package: model.workspace.package)
             host.synchronizePage(); host.layoutIfNeeded()
-            let request = try XCTUnwrap(LibrarySearchRequest(inDocument: "energia", kind: .pdf))
             let hits = try await request.results(in: model.workspace, limit: 200)
-            XCTAssertEqual(hits.count, 2)
-            let second = try XCTUnwrap(hits.dropFirst().first)
-            model.searchFocus = EditorSearchDestination(result: second, query: request.text).focus
+            XCTAssertEqual(hits.count, index + 1, file: file, line: line)
+            let hit = try XCTUnwrap(hits.dropFirst(index).first, file: file, line: line)
+            XCTAssertTrue(hit.chunk.text.localizedStandardContains("Energia finale"), file: file, line: line)
+            model.searchFocus = EditorSearchDestination(result: hit, query: request.text).focus
             host.alignSurface()
             let deadline = Date().addingTimeInterval(5)
             while host.searchHighlight.isResolving && Date() < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            let point = try firstVisibleSearchMatch(host)
-            XCTAssertTrue(CGRect(origin: bottom, size: CGSize(width: 130, height: 40)).contains(point))
+            let point = try firstVisibleSearchMatch(host, file: file, line: line)
+            XCTAssertTrue(CGRect(origin: bottom, size: CGSize(width: 130, height: 40)).contains(point), file: file, line: line)
             await PDFRasterCache.shared.waitUntilIdle()
         }
     }

@@ -57,7 +57,12 @@ struct SearchResultRow: View {
         VStack(alignment: .leading, spacing: 5) {
             if let notebook { Text(notebook).font(.headline) }
             SearchResultText(text: result.chunk.text, query: query)
-            Text(result.locationDescription).font(.caption).foregroundStyle(.secondary)
+            // The default secondary style inherits the button tint, making
+            // page numbers and timestamps too pale to distinguish on white.
+            Text(result.locationDescription)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color(uiColor: .label))
+                .fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
 }
