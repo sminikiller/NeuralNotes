@@ -5,28 +5,45 @@ struct SearchFocusRequest: Equatable {
     let pageID: UUID
     let query: String
     var kind: SearchContentKind? = nil
+    var target: PageSearchTarget? = nil
+    var wordOccurrence: Int? {
+        if case .words(let index) = target { return index }
+        return nil
+    }
     // Reopening the same hit after panning is an explicit new jump.
     let id = UUID()
 }
 
 @MainActor
 extension RichText {
-    static func matchingRects(_ query: String, in text: TextElement, pageHeight: Double) -> [CGRect] {
+    static func matchingRects(_ query: String, in text: TextElement, pageHeight: Double,
+                              selectedRange: NSRange? = nil) -> [CGRect] {
         guard !query.isEmpty else { return [] }
-        if text.lensNote?.isCollapsed == true {
+        if text.lensNote?.isCollapsed == true || text.studyNote?.collapsed == true {
             return text.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) == nil ? [] : [bounds(text, pageHeight: pageHeight)]
         }
         let value = attributed(text), storage = NSTextStorage(attributedString: value), layout = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: text.width, height: max(1, pageHeight - text.y)))
         container.lineFragmentPadding = 0; storage.addLayoutManager(layout); layout.addTextContainer(container); layout.ensureLayout(for: container)
         let string = value.string as NSString
-        var start = 0, boxes: [CGRect] = []
-        while start < string.length, boxes.count < 80 {
-            let range = string.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: start, length: string.length - start))
+        // The index uses UTF-16 offsets, as does TextKit. Verify the range
+        // against the live object before requesting glyphs after an edit.
+        var start = 0, end = string.length
+        if let selectedRange {
+            guard selectedRange.location >= 0, selectedRange.location < end, selectedRange.length > 0,
+                  selectedRange.length <= end - selectedRange.location else { return [] }
+            start = selectedRange.location
+            end = NSMaxRange(selectedRange)
+        }
+        let transform = rotation(text, pageHeight: pageHeight)
+        var boxes: [CGRect] = []
+        while start < end, boxes.count < 80 {
+            let range = string.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                     range: NSRange(location: start, length: end - start), locale: .current)
             guard range.location != NSNotFound, range.length > 0 else { break }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { box, _ in
-                boxes.append(box.offsetBy(dx: text.x, dy: text.y).applying(rotation(text, pageHeight: pageHeight)))
+                boxes.append(box.offsetBy(dx: text.x, dy: text.y).applying(transform))
             }
             start = range.location + range.length
         }
@@ -73,7 +90,7 @@ final class SearchHighlightOverlay: UIView {
 
         // Never use an unrelated typed box to position a PDF or OCR hit.
         if request.kind != .pdf && request.kind != .handwriting {
-            let rects = typedRects(request.query, on: page)
+            let rects = typedRects(request, on: page)
             if request.kind == .text || !rects.isEmpty {
                 show(rects, host: host, key: key)
                 return
@@ -90,13 +107,13 @@ final class SearchHighlightOverlay: UIView {
                 if request.kind != .handwriting, let file = page.pdfFile, let index = page.pdfIndex,
                    let url = try? await model.workspace.url(file) {
                     rects = (try? await PDFTextReader.shared.matches(request.query, url: url, index: index,
-                        pageWidth: page.width, pageHeight: page.height)) ?? []
+                        pageWidth: page.width, pageHeight: page.height, occurrence: request.wordOccurrence)) ?? []
                 }
                 try Task.checkCancellation()
                 guard self.generation == key, model.searchFocus == request,
                       model.page?.id == page.id, model.page?.revision == page.revision else { return }
                 if rects.isEmpty {
-                    rects = try await self.visualRects(request.query, page: page, model: model)
+                    rects = try await self.visualRects(request, page: page, model: model)
                 }
                 try Task.checkCancellation()
                 guard self.generation == key, model.searchFocus == request,
@@ -111,24 +128,34 @@ final class SearchHighlightOverlay: UIView {
         }
     }
 
-    private func typedRects(_ query: String, on page: PageSnapshot) -> [CGRect] {
+    private func typedRects(_ request: SearchFocusRequest, on page: PageSnapshot) -> [CGRect] {
+        let query = request.query
+        let objectID: UUID?, range: NSRange?
+        if case .text(let id, let selection) = request.target { objectID = id; range = selection }
+        else { objectID = nil; range = nil }
         let visible = Set(PageLayers.ordered(in: page).filter { $0.isVisible && ($0.opacity ?? 1) > 0 }.map(\.id))
         var boxes: [CGRect] = []
-        for text in page.texts where visible.contains(text.layerID ?? page.id) && text.text.localizedStandardContains(query) {
-            boxes += RichText.matchingRects(query, in: text, pageHeight: page.height)
+        func includes(_ id: UUID, _ layer: UUID?) -> Bool {
+            (objectID == nil || id == objectID) && visible.contains(layer ?? page.id)
+        }
+        for text in page.texts where includes(text.id, text.layerID) && text.text.localizedStandardContains(query) {
+            boxes += RichText.matchingRects(query, in: text, pageHeight: page.height, selectedRange: range)
+            if objectID != nil { return boxes }
         }
         var labels: [DiagramLabelLayout] = []
-        for shape in page.shapes ?? [] where visible.contains(shape.layerID ?? page.id) {
+        for shape in page.shapes ?? [] where includes(shape.id, shape.layerID) && shape.label?.localizedStandardContains(query) == true {
             if let label = DiagramLabels.shape(shape, page: page) { labels.append(label) }
         }
-        if page.connectors?.isEmpty == false {
+        let edges = (page.connectors ?? []).filter { includes($0.id, $0.layerID) && $0.label?.localizedStandardContains(query) == true }
+        if !edges.isEmpty {
             let objects = DiagramObjects.make(page)
-            for connector in page.connectors ?? [] where visible.contains(connector.layerID ?? page.id) {
+            for connector in edges {
                 if let label = DiagramLabels.connector(connector, objects: objects, page: page) { labels.append(label) }
             }
         }
-        for label in labels where label.text.text.localizedStandardContains(query) {
-            let rects = RichText.matchingRects(query, in: label.text, pageHeight: max(page.height, label.box.maxY))
+        for label in labels {
+            let rects = RichText.matchingRects(query, in: label.text, pageHeight: max(page.height, label.box.maxY),
+                                              selectedRange: range)
             for rect in rects {
                 let clipped = rect.intersection(label.box)
                 if !clipped.isNull, !clipped.isEmpty { boxes.append(clipped.applying(label.transform)) }
@@ -137,7 +164,7 @@ final class SearchHighlightOverlay: UIView {
         return boxes
     }
 
-    private func visualRects(_ query: String, page: PageSnapshot, model: EditorViewModel) async throws -> [CGRect] {
+    private func visualRects(_ request: SearchFocusRequest, page: PageSnapshot, model: EditorViewModel) async throws -> [CGRect] {
         var visual = page
         visual.texts = []; visual.tapes = []; visual.shapes = []; visual.connectors = []
         let image = try await DocumentServices.compositeImage(page: visual, drawing: model.canvas.drawing,
@@ -147,9 +174,8 @@ final class SearchHighlightOverlay: UIView {
         let words = try await VisionOCRService().words(bitmap: OCRBitmap(image: bitmap))
         try Task.checkCancellation()
         let scale = CGAffineTransform(scaleX: page.width, y: page.height)
-        return PageWords.matches(query, in: words).prefix(80).flatMap { match in
-            PageWords.lineRects(match, in: words).map { $0.applying(scale) }
-        }
+        return PageWords.matchingRects(request.query, in: words, occurrence: request.wordOccurrence)
+            .map { $0.applying(scale) }
     }
 
     private func show(_ boxes: [CGRect], host: CanvasHost, key: Key) {

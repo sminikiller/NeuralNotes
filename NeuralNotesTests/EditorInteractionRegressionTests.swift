@@ -209,6 +209,112 @@ final class EditorInteractionRegressionTests: XCTestCase {
         }
     }
 
+    @MainActor private func firstVisibleSearchMatch(_ host: CanvasHost, file: StaticString = #filePath, line: UInt = #line) throws -> CGPoint {
+        let overlay = host.searchHighlight
+        XCTAssertFalse(overlay.isResolving, file: file, line: line)
+        XCTAssertFalse(overlay.isHidden, file: file, line: line)
+        let box = try XCTUnwrap(overlay.highlightedRects.first, file: file, line: line)
+        let point = CGPoint(x: box.midX, y: box.midY)
+        XCTAssertTrue(host.bounds.contains(host.surface.convert(point, to: host)), file: file, line: line)
+        return point
+    }
+
+    @MainActor func testGlobalAndDocumentSearchCenterTheChosenIdenticalTextBoxOnTheSamePage() async throws {
+        try await fixture { model, host in
+            let page = try XCTUnwrap(model.page)
+            let top = TextElement(text: "Energia")
+            var bottom = TextElement(text: top.text)
+            bottom.y = page.height - 90
+            model.editText([top, bottom])
+            let saved = await model.flush()
+            XCTAssertTrue(saved)
+            host.synchronizePage(); host.layoutIfNeeded()
+
+            let global = try XCTUnwrap(LibrarySearchRequest("energia"))
+            let hits = try await global.results(in: model.workspace, limit: 200)
+            XCTAssertEqual(hits.count, 2)
+            let second = try XCTUnwrap(hits.dropFirst().first)
+            XCTAssertEqual(second.locationDescription, "Pagina 1 · Testo · Risultato 2")
+            model.enqueueGlobalSearch(EditorSearchDestination(result: second, query: global.text))
+            await model.consumeGlobalSearch()
+            host.alignSurface()
+            let topArea = RichText.bounds(top, pageHeight: page.height)
+            let bottomArea = RichText.bounds(bottom, pageHeight: page.height)
+            XCTAssertTrue(bottomArea.contains(try firstVisibleSearchMatch(host)))
+            XCTAssertFalse(host.bounds.intersects(host.surface.convert(topArea, to: host)))
+
+            let local = try XCTUnwrap(LibrarySearchRequest(inDocument: "energia"))
+            let localHits = try await local.results(in: model.workspace, limit: 200)
+            let first = try XCTUnwrap(localHits.first)
+            model.searchFocus = EditorSearchDestination(result: first, query: local.text).focus
+            host.alignSurface()
+            XCTAssertTrue(topArea.contains(try firstVisibleSearchMatch(host)))
+            XCTAssertFalse(host.bounds.intersects(host.surface.convert(bottomArea, to: host)))
+        }
+    }
+
+    @MainActor func testDocumentSearchCentersFirstMatchOfSelectedRepeatedLineAfterEmoji() async throws {
+        try await fixture { model, host in
+            let row = "👩🏽‍🔬 Energia e altra energia"
+            let text = TextElement(text: row + String(repeating: "\n", count: 20) + row)
+            model.editText([text])
+            let saved = await model.flush()
+            XCTAssertTrue(saved)
+            host.synchronizePage(); host.layoutIfNeeded()
+            let request = try XCTUnwrap(LibrarySearchRequest(inDocument: "energia"))
+            let hits = try await request.results(in: model.workspace, limit: 200)
+            XCTAssertEqual(hits.count, 2)
+            let second = try XCTUnwrap(hits.dropFirst().first)
+            model.searchFocus = EditorSearchDestination(result: second, query: request.text).focus
+            host.alignSurface()
+
+            // Each line contains two matches. Only the first starts with a capital E.
+            let point = try firstVisibleSearchMatch(host)
+            let height = try XCTUnwrap(model.page?.height)
+            let index = try XCTUnwrap(RichText.characterIndex(at: point, text: text, pageHeight: height))
+            let expected = (text.text as NSString).range(of: "Energia", options: .backwards)
+            XCTAssertTrue(NSLocationInRange(index, expected))
+        }
+    }
+
+    @MainActor func testDocumentSearchCentersSelectedPDFLineAfterTwoMatchesOnFirstLine() async throws {
+        try await fixture { model, host in
+            let page = try XCTUnwrap(model.page)
+            let path = "attachments/repeated-search.pdf"
+            let url = try await model.workspace.url(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let sheet = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+            let bottom = CGPoint(x: 110, y: sheet.maxY - 112)
+            try UIGraphicsPDFRenderer(bounds: sheet).writePDF(to: url) { context in
+                context.beginPage()
+                let font = UIFont.systemFont(ofSize: 24)
+                ("Energia ed energia" as NSString).draw(at: CGPoint(x: 110, y: 64), withAttributes: [.font: font])
+                ("Energia finale" as NSString).draw(at: bottom, withAttributes: [.font: font])
+            }
+            let text = try await PDFTextReader.shared.text(url: url, index: 0)
+            model.mutatePage("PDF") { $0.pdfFile = path; $0.pdfIndex = 0; $0.recognizedText = text }
+            let saved = await model.flush()
+            XCTAssertTrue(saved)
+            host.surface.package = model.workspace.package
+            let stored = try XCTUnwrap(model.page)
+            await PDFRasterCache.shared.preparePreview(page: stored, package: model.workspace.package)
+            host.synchronizePage(); host.layoutIfNeeded()
+            let request = try XCTUnwrap(LibrarySearchRequest(inDocument: "energia", kind: .pdf))
+            let hits = try await request.results(in: model.workspace, limit: 200)
+            XCTAssertEqual(hits.count, 2)
+            let second = try XCTUnwrap(hits.dropFirst().first)
+            model.searchFocus = EditorSearchDestination(result: second, query: request.text).focus
+            host.alignSurface()
+            let deadline = Date().addingTimeInterval(5)
+            while host.searchHighlight.isResolving && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let point = try firstVisibleSearchMatch(host)
+            XCTAssertTrue(CGRect(origin: bottom, size: CGSize(width: 130, height: 40)).contains(point))
+            await PDFRasterCache.shared.waitUntilIdle()
+        }
+    }
+
     @MainActor func testSwitchingSearchSourceOnSamePageCentersOnlyTheSelectedPDFOrTypedWord() async throws {
         try await fixture { model, host in
             var page = try XCTUnwrap(model.page)

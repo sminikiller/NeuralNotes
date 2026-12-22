@@ -17,7 +17,7 @@ struct GlobalSearchPanel: View {
     private struct Hit: Identifiable {
         let id: Int
         let notebook: Notebook
-        let chunk: IndexedChunk
+        let result: LibrarySearchResult
     }
     private struct SearchKey: Equatable {
         let request: LibrarySearchRequest
@@ -110,17 +110,10 @@ struct GlobalSearchPanel: View {
     }
 
     private func resultButton(_ hit: Hit, key: SearchKey) -> some View {
-        Button {
+        SearchResultRow(result: hit.result, query: key.request.text, notebook: hit.notebook.title) {
             guard key == searchKey else { return }
-            open(hit.notebook, EditorSearchDestination(hit: hit.chunk, query: key.request.text))
+            open(hit.notebook, EditorSearchDestination(result: hit.result, query: key.request.text))
             dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(hit.notebook.title).font(.headline)
-                SearchResultText(text: hit.chunk.text, query: key.request.text)
-                if let time = hit.chunk.reference.seconds { Text("Audio · \(TranscriptText.clock(time))").font(.caption) }
-                else { Text(hit.chunk.kind?.title ?? "Pagina del quaderno").font(.caption).foregroundStyle(.secondary) }
-            }
         }.accessibilityIdentifier("globalSearchHit-\(hit.id)")
     }
     private func search(_ key: SearchKey?) async {
@@ -149,9 +142,9 @@ struct GlobalSearchPanel: View {
         for book in books {
             do {
                 try Task.checkCancellation()
-                let chunks = try await request.matches(in: library.workspace(book), limit: Self.resultLimit - hits.count)
-                for chunk in chunks {
-                    hits.append(Hit(id: hits.count, notebook: book, chunk: chunk))
+                let results = try await request.results(in: library.workspace(book), limit: Self.resultLimit - hits.count)
+                for result in results {
+                    hits.append(Hit(id: hits.count, notebook: book, result: result))
                 }
                 if hits.count == Self.resultLimit { break }
             } catch is CancellationError { return }

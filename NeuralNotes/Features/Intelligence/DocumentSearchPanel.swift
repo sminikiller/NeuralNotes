@@ -13,7 +13,7 @@ struct DocumentSearchPanel: View {
     }
     private struct Response {
         let key: SearchKey
-        let hits: [IndexedChunk]
+        let hits: [LibrarySearchResult]
         let failure: String?
     }
     @State private var response: Response?
@@ -89,15 +89,9 @@ struct DocumentSearchPanel: View {
                     }
                     ForEach(response.hits.indices, id: \.self) { index in
                         let hit = response.hits[index]
-                        Button {
+                        SearchResultRow(result: hit, query: key.request.text) {
                             guard key == searchKey else { return }
                             Task { await navigate(hit, key: key) }
-                        } label: {
-                            VStack(alignment: .leading) {
-                                SearchResultText(text: hit.text, query: key.request.text)
-                                Text(resultLocation(hit))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
                         }.accessibilityIdentifier("documentSearchHit-\(index)")
                     }
                 }
@@ -150,14 +144,18 @@ struct DocumentSearchPanel: View {
         guard let key, key.indexVersion > 0 else { return }
         do {
             try await Task.sleep(for: .milliseconds(200))
-            let hits: [IndexedChunk]
+            let hits: [LibrarySearchResult]
             if key.semantic {
                 let chunks = try await model.workspace.indexedChunks()
                 try Task.checkCancellation()
-                hits = try await SemanticRetrievalService(embeddings: AppleEmbeddingService())
+                let semanticHits = try await SemanticRetrievalService(embeddings: AppleEmbeddingService())
                     .retrieve(question: key.request.text, from: chunks, limit: 12)
+                hits = semanticHits.map { chunk in
+                    let number = chunk.reference.pageID.flatMap { model.pageOrder[$0] }.map { $0 + 1 }
+                    return LibrarySearchResult(chunk: chunk, pageNumber: number)
+                }
             } else {
-                hits = try await key.request.matches(in: model.workspace, limit: 200)
+                hits = try await key.request.results(in: model.workspace, limit: 200)
             }
             guard !Task.isCancelled, key == searchKey else { return }
             response = Response(key: key, hits: hits, failure: nil)
@@ -168,23 +166,11 @@ struct DocumentSearchPanel: View {
         }
     }
 
-    private func resultLocation(_ hit: IndexedChunk) -> String {
-        let source = location(hit.reference)
-        guard let kind = hit.kind, kind != .audio else { return source }
-        return source + " · " + kind.title
-    }
-
-    private func location(_ source: SourceReference) -> String {
-        if let id = source.pageID, let index = model.pages.firstIndex(where: { $0.id == id }) { return "Pagina \(index + 1)" }
-        if let seconds = source.seconds { return "Audio · \(TranscriptText.clock(seconds))" }
-        return "Documento"
-    }
-
-    private func navigate(_ hit: IndexedChunk, key: SearchKey) async {
+    private func navigate(_ hit: LibrarySearchResult, key: SearchKey) async {
         guard key == searchKey else { return }
-        let destination = EditorSearchDestination(hit: hit, query: key.request.text)
+        let destination = EditorSearchDestination(result: hit, query: key.request.text)
         let source = destination.reference
-        if let id = source.pageID, let page = model.pages.first(where: { $0.id == id }) {
+        if let id = source.pageID, let page = model.storedPage(id) {
             await model.select(page)
             if model.page?.id == id, key.request == searchKey?.request, key.semantic == semantic {
                 model.searchFocus = destination.focus

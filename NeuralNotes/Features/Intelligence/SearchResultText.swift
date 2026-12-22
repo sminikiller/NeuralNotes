@@ -1,4 +1,5 @@
 import SwiftUI
+import NeuralNotesCore
 
 struct SearchResultText: View {
     let text: String
@@ -16,4 +17,47 @@ struct SearchResultText: View {
         }; return value
     }
     var body: some View { Text(highlighted).lineLimit(4).foregroundStyle(.primary) }
+}
+
+extension LibrarySearchResult {
+    var locationDescription: String {
+        var parts: [String] = []
+        if let pageNumber { parts.append("Pagina \(pageNumber)") }
+        if let seconds = chunk.reference.seconds {
+            parts.append("Audio · \(TranscriptText.clock(seconds))")
+        } else if let kind = chunk.kind { parts.append(kind.title) }
+        if let positionOnPage { parts.append("Risultato \(positionOnPage)") }
+        if let hiddenLayer { parts.append("Livello nascosto «\(hiddenLayer)»") }
+        return parts.isEmpty ? "Documento" : parts.joined(separator: " · ")
+    }
+}
+
+struct SearchResultRow: View {
+    let result: LibrarySearchResult
+    let query: String
+    var notebook: String? = nil
+    let navigate: () -> Void
+
+    @ViewBuilder var body: some View {
+        let reference = result.chunk.reference
+        if result.chunk.kind == .glossary, reference.pageID == nil, reference.audioSessionID == nil {
+            // A manually created definition has no source to jump to.
+            NavigationLink {
+                ScrollView {
+                    Text(result.chunk.text).frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled).padding()
+                }.navigationTitle("Glossario").navigationBarTitleDisplayMode(.inline)
+            } label: { label }
+        } else {
+            Button(action: navigate) { label }
+        }
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let notebook { Text(notebook).font(.headline) }
+            SearchResultText(text: result.chunk.text, query: query)
+            Text(result.locationDescription).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }
 }

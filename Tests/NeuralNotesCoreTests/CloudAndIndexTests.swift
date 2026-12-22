@@ -62,6 +62,74 @@ final class CloudAndIndexTests: XCTestCase {
         XCTAssertTrue(none.isEmpty)
     }
 
+    func testSearchDestinationsSurviveReopeningAndTrackEmptyAndReorderedPages() async throws {
+        let (root, _, workspace, book) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let first = TextElement(text: "Energia")
+        let long = TextElement(text: "🧪\r\n\n" + String(repeating: "x", count: 1996) + " Energia")
+        var page = PageSnapshot()
+        page.texts = [first, long]
+        _ = try await workspace.addPage(page)
+        let empty = try await workspace.addPage()
+        var last = PageSnapshot()
+        let bottom = TextElement(text: "Energia")
+        last.texts = [bottom]
+        _ = try await workspace.addPage(last)
+        let request = try XCTUnwrap(LibrarySearchRequest("energia"))
+        let fragments = try await workspace.indexedChunks()
+        XCTAssertTrue(fragments.allSatisfy { $0.text.count <= 2000 })
+        let before = try await request.results(in: workspace, limit: 10)
+        XCTAssertEqual(before.compactMap(\.pageNumber), [1, 1, 3])
+        let reopened = DocumentWorkspace(package: workspace.package, documentID: book.documentID, notebookID: book.id)
+        let hits = try await request.results(in: reopened, limit: 10)
+        XCTAssertEqual(hits.map(\.positionOnPage), [1, 2, nil])
+        XCTAssertEqual(hits.compactMap(\.target), [first, long, bottom].map {
+            PageSearchTarget.text(objectID: $0.id, range: ($0.text as NSString).range(of: "Energia"))
+        })
+        try await reopened.reorderPages([last.id, page.id, empty.id])
+        let moved = try await request.results(in: reopened, limit: 10)
+        XCTAssertEqual(moved.compactMap(\.pageNumber), [1, 2, 2])
+        XCTAssertEqual(moved.compactMap(\.chunk.reference.pageID), [last.id, page.id, page.id])
+        XCTAssertEqual(moved.first?.target, hits.last?.target)
+    }
+
+    func testSearchIdentifiesHiddenTextWithoutChangingLayerVisibility() async throws {
+        let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        var page = PageSnapshot()
+        let hidden = PageLayer(name: "Soluzioni", isVisible: false)
+        page.layers = [PageLayer(id: page.id, name: "Base", isLocked: true), hidden]
+        var answer = TextElement(text: "Energia")
+        answer.layerID = hidden.id
+        page.texts = [TextElement(text: answer.text), answer]
+        _ = try await workspace.addPage(page)
+        let request = try XCTUnwrap(LibrarySearchRequest("energia"))
+        let hits = try await request.results(in: workspace, limit: 10)
+        XCTAssertEqual(hits.map(\.hiddenLayer), [nil, "Soluzioni"])
+        let stored = try await workspace.pages()
+        XCTAssertEqual(stored.first?.layers?.last?.isVisible, false)
+    }
+
+    func testVisualSearchCountsAllMatchesBeforeTheChosenLineAndResetsBetweenPages() async throws {
+        let (root, _, workspace, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0...1 {
+            var page = PageSnapshot()
+            page.pdfFile = "attachments/search.pdf"; page.pdfIndex = index
+            page.recognizedText = index == 0 ? "Energia ed energìa\n\nEnergia finale" : "Energia"
+            _ = try await workspace.addPage(page)
+        }
+        let request = try XCTUnwrap(LibrarySearchRequest("energia", kind: .pdf))
+        let hits = try await request.results(in: workspace, limit: 10)
+        XCTAssertEqual(hits.compactMap(\.target), [.words(occurrence: 0), .words(occurrence: 2), .words(occurrence: 0)])
+        let words = [
+            PageWord(text: "ener-", rect: CGRect(x: 80, y: 0, width: 30, height: 10), hyphenated: true),
+            PageWord(text: "gia", rect: CGRect(x: 0, y: 30, width: 25, height: 10)),
+            PageWord(text: "Energia", rect: CGRect(x: 0, y: 70, width: 55, height: 10))
+        ]
+        XCTAssertEqual(PageWords.matchingRects("energia", in: words, occurrence: 0), [words[0].rect, words[1].rect])
+        XCTAssertEqual(PageWords.matchingRects("energia", in: words, occurrence: 1), [words[2].rect])
+        XCTAssertTrue(PageWords.matchingRects("energia", in: words, occurrence: 2).isEmpty)
+        XCTAssertEqual(PageWords.matchingRects("energia", in: words, occurrence: nil), words.map(\.rect))
+    }
+
     func testLibraryAudioSearchSeeksToFirstMatchingPhrasePerMinuteAfterReopening() async throws {
         let (root, _, workspace, book) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         var page = PageSnapshot()

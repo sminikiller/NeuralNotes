@@ -283,6 +283,17 @@ public enum PageWords {
         return found
     }
 
+    /// Choose an occurrence before flattening it into line rectangles. A
+    /// previous match may span several lines or contain a hyphenated word.
+    public static func matchingRects(_ query: String, in words: [PageWord], occurrence: Int?) -> [CGRect] {
+        let found = matches(query, in: words)
+        if let occurrence {
+            guard found.indices.contains(occurrence) else { return [] }
+            return lineRects(found[occurrence], in: words)
+        }
+        return found.prefix(80).flatMap { lineRects($0, in: words) }
+    }
+
     static func sameLine(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.midY - b.midY) < min(a.height, b.height) * 0.5
     }

@@ -5,15 +5,24 @@ struct EditorSearchDestination: Equatable {
     let reference: SourceReference
     let query: String
     let kind: SearchContentKind?
+    let target: PageSearchTarget?
+    let hiddenLayer: String?
 
     init(hit: IndexedChunk, query: String) {
-        reference = hit.reference
+        self.init(result: LibrarySearchResult(chunk: hit), query: query)
+    }
+
+    init(result: LibrarySearchResult, query: String) {
+        reference = result.chunk.reference
         self.query = String(query.prefix(200))
-        kind = hit.kind
+        kind = result.chunk.kind
+        target = result.target
+        hiddenLayer = result.hiddenLayer
     }
 
     var focus: SearchFocusRequest? {
-        reference.pageID.map { SearchFocusRequest(pageID: $0, query: query, kind: kind) }
+        guard hiddenLayer == nil else { return nil }
+        return reference.pageID.map { SearchFocusRequest(pageID: $0, query: query, kind: kind, target: target) }
     }
 }
 
@@ -26,7 +35,7 @@ extension EditorViewModel {
     func consumeGlobalSearch() async {
         guard let destination = pendingGlobalSearch, hasLease, page != nil, !loading, !navigating, !hasActiveStroke else { return }
         pendingGlobalSearch = nil
-        if let id = destination.reference.pageID, let page = pages.first(where: { $0.id == id }) {
+        if let id = destination.reference.pageID, let page = storedPage(id) {
             await select(page)
             if self.page?.id == id { searchFocus = destination.focus }
         }

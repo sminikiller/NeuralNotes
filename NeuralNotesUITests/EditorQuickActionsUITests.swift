@@ -693,6 +693,66 @@ final class EditorQuickActionsUITests: XCTestCase {
     }
 
     @MainActor
+    func testGlobalSearchDistinguishesIdenticalTextByPageAndOpensThirdPage() {
+        let device = XCUIDevice.shared, previous = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = previous }
+        let app = XCUIApplication(); openEditor(app)
+
+        @MainActor func insertPhrase() {
+            app.buttons["editorAddText"].tap()
+            let input = app.textViews["pageTextInput"]
+            XCTAssertTrue(input.waitForExistence(timeout: 8))
+            input.tap(); input.typeText(" Energia cinetica")
+            app.buttons["pageTextDone"].tap()
+            app.buttons["tool-Penna"].tap()
+        }
+
+        // Skip page 2 so the second result cannot use its list position as the page number.
+        for page in 2...3 {
+            app.buttons["editorAddPage"].tap()
+            waitForPage(page, total: page, in: app)
+        }
+        insertPhrase()
+        // The editor reopens the most recently edited page. Edit page 1 last so
+        // only following the search result can bring the editor back to page 3.
+        for page in [2, 1] {
+            app.buttons["editorPreviousPage"].tap()
+            waitForPage(page, total: 3, in: app)
+        }
+        insertPhrase()
+        waitForPage(1, total: 3, in: app)
+        app.buttons["editorReturnToLibrary"].tap()
+        let back = app.navigationBars.buttons["Libreria"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5)); back.tap()
+        XCTAssertTrue(app.buttons["newNotebookButton"].waitForExistence(timeout: 10))
+        let sidebarItem = app.buttons["newFolderButton"].firstMatch
+        if !sidebarItem.waitForExistence(timeout: 3) || !sidebarItem.isHittable {
+            let sidebar = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "ToggleSidebar", "Mostra barra laterale")).firstMatch
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 5)); sidebar.tap()
+        }
+        let search = app.buttons["libraryGlobalSearch"].firstMatch
+        if !search.waitForExistence(timeout: 3) || !search.isHittable { sidebarItem.swipeUp() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5)); search.tap()
+        let field = app.searchFields.matching(NSPredicate(format: "placeholderValue == %@", "Tutti i quaderni")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8)); field.tap(); field.typeText("energia\n")
+
+        let first = app.buttons["globalSearchHit-0"], second = app.buttons["globalSearchHit-1"]
+        for (result, location) in [(first, "Pagina 1 · Testo"), (second, "Pagina 3 · Testo")] {
+            XCTAssertTrue(result.waitForExistence(timeout: 10))
+            let label = result.label
+            XCTAssertTrue(label.contains("Editor test"), label)
+            XCTAssertTrue(label.localizedCaseInsensitiveContains("Energia cinetica"), label)
+            XCTAssertTrue(label.contains(location), label)
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "global-search-identical-text-pages-1-and-3"; shot.lifetime = .keepAlways; add(shot)
+        XCTAssertTrue(second.isHittable); second.tap()
+        waitForPage(3, total: 3, in: app)
+    }
+
+    @MainActor
     func testNotebookSearchFiltersAndReplacesOldResults() {
         let app = XCUIApplication(); openEditor(app)
         app.buttons["editorAddText"].tap()

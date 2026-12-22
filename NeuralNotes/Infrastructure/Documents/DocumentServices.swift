@@ -99,10 +99,11 @@ actor PDFTextReader {
         return result
     }
 
-    /// Boxes of every occurrence of a search on a PDF page, one per line, in notebook coordinates.
-    func matches(_ query: String, url: URL, index: Int, pageWidth: Double, pageHeight: Double) throws -> [CGRect] {
+    /// Boxes in notebook coordinates, one per line of the chosen match.
+    func matches(_ query: String, url: URL, index: Int, pageWidth: Double, pageHeight: Double,
+                 occurrence: Int? = nil) throws -> [CGRect] {
         let words = try words(url: url, index: index, pageWidth: pageWidth, pageHeight: pageHeight)
-        return PageWords.matches(query, in: words).flatMap { PageWords.lineRects($0, in: words) }
+        return PageWords.matchingRects(query, in: words, occurrence: occurrence)
     }
 }
 
