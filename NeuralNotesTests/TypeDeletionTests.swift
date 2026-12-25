@@ -21,6 +21,67 @@ final class TypeDeletionTests: XCTestCase {
         }
         return PKStroke(ink: PKInk(marker ? .marker : .pen, color: marker ? .yellow : .black), path: PKStrokePath(controlPoints: points, creationDate: date))
     }
+    func testBrowserFiltersOnlyOfferVisiblePagesAndRejectStaleConfirmations() {
+        var pages = (0..<4).map { _ in PageSnapshot() }
+        pages[0].isBookmarked = true
+        pages[2].isBookmarked = true
+        let ids = pages.map(\.id)
+        let parent = NotebookSection(title: "Corso", pageIDs: [ids[1], UUID()])
+        var child = NotebookSection(title: "Lezione", parentID: parent.id, pageIDs: [ids[2]])
+        func scope(_ filter: String, bookmarks: Bool = false) -> PageBrowserScope {
+            PageBrowserScope(pages: pages, sections: [parent, child], sectionFilter: filter, onlyBookmarks: bookmarks)
+        }
+        let all = scope("").ids
+        XCTAssertEqual(all, Set(ids))
+        let section = scope(parent.id.uuidString)
+        XCTAssertEqual(section.pages.map(\.id), [ids[1], ids[2]])
+        XCTAssertFalse(section.canDelete(all))
+        XCTAssertEqual(section.targets(selection: all, current: ids[0]), [ids[1], ids[2]])
+        XCTAssertEqual(section.targets(selection: nil, current: ids[1]), [ids[1]])
+        XCTAssertTrue(section.targets(selection: nil, current: ids[0]).isEmpty)
+        XCTAssertTrue(section.targets(selection: [], current: ids[1]).isEmpty)
+        XCTAssertEqual(scope("unassigned").ids, [ids[0], ids[3]])
+        XCTAssertEqual(scope("unassigned", bookmarks: true).ids, [ids[0]])
+        let bookmarked = scope(parent.id.uuidString, bookmarks: true)
+        XCTAssertEqual(bookmarked.targets(selection: all, current: nil), [ids[2]])
+        XCTAssertTrue(bookmarked.canDelete([ids[2]]))
+        XCTAssertFalse(bookmarked.canDelete(section.ids))
+        pages[2].isBookmarked = false
+        XCTAssertFalse(scope(parent.id.uuidString, bookmarks: true).canDelete(bookmarked.ids))
+        child.pageIDs = []
+        XCTAssertFalse(scope(parent.id.uuidString).canDelete(section.ids))
+        XCTAssertFalse(scope("").canDelete([]))
+        XCTAssertTrue(scope(UUID().uuidString).ids.isEmpty)
+    }
+
+    @MainActor func testFilteredTypeDeletionPreservesTextOnHiddenPagesAndUndoRestoresTheBookmark() async throws {
+        try await fixture { model, _ in
+            model.addStickyNote("Prima")
+            await model.addPage()
+            model.addStickyNote("Seconda")
+            let middle = try XCTUnwrap(model.page)
+            await model.setPageDetails(middle, title: nil, bookmarked: true)
+            await model.addPage()
+            model.addStickyNote("Terza")
+            let saved = await model.flush()
+            XCTAssertTrue(saved)
+            let scope = PageBrowserScope(pages: model.pages, sections: [], sectionFilter: "", onlyBookmarks: true)
+            let targets = scope.targets(selection: Set(model.pages.map(\.id)), current: model.page?.id)
+            let preview = try await model.typeDeletionPreview(pageIDs: targets)
+            XCTAssertEqual(preview.pageIDs, [middle.id])
+            XCTAssertEqual(preview.count([.text]), 1)
+            let removed = try await model.deleteTypes([.text], preview: preview)
+            XCTAssertEqual(removed, 1)
+            let after = try await model.workspace.pages()
+            XCTAssertEqual(after.map { $0.texts.first?.text }, ["Prima", nil, "Terza"])
+            XCTAssertEqual(after.filter { $0.isBookmarked == true }.map(\.id), [middle.id])
+            await model.performUndo()
+            let restored = try await model.workspace.pages()
+            XCTAssertEqual(restored.compactMap { $0.texts.first?.text }, ["Prima", "Seconda", "Terza"])
+            XCTAssertNil(model.error)
+        }
+    }
+
     @MainActor func testSinglePageCountsRespectLocksAndOneUndoRestoresImagesAfterCleanup() async throws {
         try await fixture { model, _ in
             let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { item in UIColor.green.setFill(); item.fill(CGRect(x: 0, y: 0, width: 16, height: 16)) }

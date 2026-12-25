@@ -856,30 +856,44 @@ final class EditorViewModel {
         guard let target = pageID ?? page?.id else { return }
         await deletePages([target])
     }
+
+    /// Call after flushing and refreshing the manifest. Reinstalling an unchanged
+    /// page would reset the live layer to Base and discard the user's selection.
+    func selectAfterOrderChange(_ id: UUID?) async throws {
+        guard let target = id.flatMap({ storedPage($0) }) ?? pages.first else { return }
+        // A late text or ink callback may have made this session newer than disk.
+        if target.id == page?.id, dirty || saving || target == page { return }
+        try await load(target)
+    }
+
     func deletePages(_ ids: Set<UUID>) async {
         guard hasLease, !loading, !navigating, !hasActiveStroke else { return }
         navigating = true; defer { navigating = false }
-        guard let page, await flush(), !hasActiveStroke else { return }
-        guard !ids.isEmpty, ids.isSubset(of: Set(pages.map(\.id))) else { return }
-        let removedIndex = pages.firstIndex(where: { ids.contains($0.id) }) ?? 0
+        guard await flush(), !hasActiveStroke, let currentID = page?.id else { return }
         let before = pages.map(\.id)
+        guard !ids.isEmpty, ids.isSubset(of: Set(before)) else { return }
+        // Prefer the current page, then its next surviving neighbour, then the
+        // previous one. Earlier disjoint deletions must not move this cursor.
+        let selected = before.drop(while: { $0 != currentID }).first(where: { !ids.contains($0) })
+            ?? before.last(where: { !ids.contains($0) })
         do {
             try await workspace.deletePages(ids)
             pages = try await workspace.pages()
             if pages.isEmpty { pages = [try await workspace.addDefaultPage()] }
-            let selected = ids.contains(page.id) ? pages[min(removedIndex, pages.count - 1)] : pages.first(where: { $0.id == page.id }) ?? pages[0]
-            try await load(selected)
-            recordOrder(before, selectedBefore: page.id, label: ids.count == 1 ? "Elimina pagina" : "Elimina pagine")
+            try await selectAfterOrderChange(selected)
+            recordOrder(before, selectedBefore: currentID, label: ids.count == 1 ? "Elimina pagina" : "Elimina pagine")
             error = nil
         } catch { self.error = error.localizedDescription }
     }
     func restorePages(_ ids: [UUID]) async {
-        guard hasLease, !loading, !navigating, !interactionBusy, await flush() else { return }
+        guard hasLease, !loading, !navigating, !interactionBusy else { return }
         navigating = true; defer { navigating = false }
+        guard await flush(), !interactionBusy else { return }
         let before = pages.map(\.id), selected = page?.id
         do {
             try await workspace.restoreRemovedPages(ids)
             pages = try await workspace.pages()
+            try await selectAfterOrderChange(selected)
             recordOrder(before, selectedBefore: selected, label: "Ripristina pagine")
             error = nil
         } catch { self.error = error.localizedDescription }

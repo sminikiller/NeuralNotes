@@ -150,8 +150,7 @@ extension EditorViewModel {
                 let order = undo ? before : after
                 try await workspace.restorePageOrder(order, expected: undo ? after : before)
                 pages = try await workspace.pages()
-                let selected = undo ? beforePage : afterPage
-                if let target = pages.first(where: { $0.id == selected }) ?? pages.first { try await load(target) }
+                try await selectAfterOrderChange(undo ? beforePage : afterPage)
             case .pages(let before, let after, let beforeID, let afterID):
                 let targets = undo ? before : after
                 var changes: [PageMutation] = []
@@ -207,6 +206,7 @@ extension EditorViewModel {
         let before = pages.map(\.id), selected = page?.id
         do {
             try await workspace.reorderPages(ids); pages = try await workspace.pages()
+            try await selectAfterOrderChange(selected)
             recordOrder(before, selectedBefore: selected, label: "Riordina pagine")
         } catch { self.error = error.localizedDescription }
     }

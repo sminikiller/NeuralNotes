@@ -349,6 +349,61 @@ final class EditorQuickActionsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Cestino vuoto"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testPageBrowserFiltersLimitSelectionAndDeletionToVisiblePages() {
+        let app = XCUIApplication(); openEditor(app)
+        for number in 2...3 { app.buttons["editorAddPage"].tap(); waitForPage(number, total: number, in: app) }
+        app.buttons["Pagine"].firstMatch.tap()
+        let select = app.buttons["pageBrowserSelect"], all = app.buttons["pageBrowserSelectAll"]
+        let remove = app.buttons["pageBrowserDeleteSelection"], filter = app.switches["pageBrowserBookmarks"].firstMatch
+        let first = app.buttons["pageBrowserCard-1"], second = app.buttons["pageBrowserCard-2"], third = app.buttons["pageBrowserCard-3"]
+        func expectSelection(_ count: Int) {
+            XCTAssertTrue(remove.waitForExistence(timeout: 5))
+            let label = NSPredicate(format: "label == %@", "Elimina \(count)")
+            wait(for: [XCTNSPredicateExpectation(predicate: label, object: remove)], timeout: 5)
+            XCTAssertEqual(remove.isEnabled, count > 0)
+        }
+        func setBookmarksOnly(_ enabled: Bool) {
+            XCTAssertTrue(filter.waitForExistence(timeout: 5))
+            filter.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap()
+            let value = NSPredicate(format: "value == %@", enabled ? "1" : "0")
+            wait(for: [XCTNSPredicateExpectation(predicate: value, object: filter)], timeout: 5)
+        }
+
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        select.tap(); all.tap(); expectSelection(3)
+        setBookmarksOnly(true); expectSelection(0)
+        XCTAssertFalse(first.exists || second.exists || third.exists)
+        setBookmarksOnly(false)
+        XCTAssertTrue(third.waitForExistence(timeout: 5))
+        expectSelection(0)
+        XCTAssertFalse(first.isSelected || second.isSelected || third.isSelected)
+
+        // Wait for the bookmark to be persisted before narrowing the selection.
+        select.tap()
+        second.press(forDuration: 1)
+        let bookmark = app.buttons["Aggiungi segnalibro"].firstMatch
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5)); bookmark.tap()
+        let saved = NSPredicate(format: "value == %@", "Segnalibro")
+        wait(for: [XCTNSPredicateExpectation(predicate: saved, object: second)], timeout: 8)
+        select.tap(); all.tap(); expectSelection(3)
+        setBookmarksOnly(true); expectSelection(1)
+        XCTAssertTrue(second.isSelected)
+        XCTAssertFalse(first.exists || third.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "page-browser-only-visible-bookmark-selected"; shot.lifetime = .keepAlways; add(shot)
+
+        remove.tap()
+        let confirm = app.buttons["Sposta nel cestino"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5)); confirm.tap()
+        expectSelection(0)
+        XCTAssertFalse(second.exists)
+        setBookmarksOnly(false)
+        XCTAssertTrue(first.waitForExistence(timeout: 5)); XCTAssertTrue(second.exists)
+        XCTAssertFalse(third.exists)
+        app.navigationBars.buttons["Chiudi"].firstMatch.tap()
+        waitForPage(2, total: 2, in: app)
+    }
+
     @MainActor func testMarkerIntensityIsAccessibleAndPersistsAcrossToolChanges() {
         let app = XCUIApplication(); openEditor(app)
         let marker = app.buttons["tool-Evidenziatore"]
@@ -413,7 +468,7 @@ final class EditorQuickActionsUITests: XCTestCase {
         XCTAssertTrue(apply.label.contains("1")); apply.tap()
         // SwiftUI exposes both a confirmation button and its nested AX node.
         // Scope the query to this dialog and resolve that one visible action.
-        let dialog = app.sheets.matching(NSPredicate(format: "label BEGINSWITH %@", "Eliminare 1 elementi")).firstMatch
+        let dialog = app.sheets.matching(NSPredicate(format: "label BEGINSWITH %@", "Eliminare 1 elemento in 1 pagina?")).firstMatch
         XCTAssertTrue(dialog.waitForExistence(timeout: 5))
         let confirm = dialog.buttons["typeDeletionConfirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5)); XCTAssertEqual(confirm.label, "Elimina elementi"); confirm.tap()

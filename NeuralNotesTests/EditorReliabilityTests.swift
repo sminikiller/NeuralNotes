@@ -401,6 +401,73 @@ final class EditorReliabilityTests: XCTestCase {
             assistant.end(cancelled: true); XCTAssertFalse(model.hasActiveStroke); XCTAssertTrue(model.canvas.drawing.strokes.isEmpty)
         }
     }
+    @MainActor func testOrderEditsKeepTheLiveLayerInkAndSelectionUnlessThePageChanges() async throws {
+        try await fixture { model in
+            let first = try XCTUnwrap(model.page?.id)
+            await model.addPage()
+            let active = try XCTUnwrap(model.page)
+            let added = try PageLayerEditing.adding(to: active, name: "Annotazioni")
+            var layered = added.page; layered.revision += 1
+            let drawing = PKDrawing(strokes: [self.stroke(.pen)])
+            layered = try await model.workspace.save(layered, drawing: drawing.dataRepresentation(), layerID: added.layerID)
+            try await model.load(layered)
+            await model.selectLayer(added.layerID)
+            model.addStickyNote("Sul livello corrente")
+            let note = try XCTUnwrap(model.selectedObjectID)
+            model.history.clear()
+            await model.deletePage(first)
+            XCTAssertEqual(model.pages.map(\.id), [active.id])
+            XCTAssertEqual(model.drawingLayerID, added.layerID)
+            XCTAssertEqual(model.selectedObjectID, note)
+            await model.performUndo()
+            XCTAssertEqual(model.pages.map(\.id), [first, active.id])
+            XCTAssertEqual(model.drawingLayerID, added.layerID)
+            XCTAssertEqual(model.selectedObjectID, note)
+            await model.performRedo()
+            XCTAssertEqual(model.pages.map(\.id), [active.id])
+            await model.restorePages([first])
+            XCTAssertEqual(model.pages.map(\.id), [active.id, first])
+            await model.reorder([first, active.id])
+            await model.performUndo()
+            XCTAssertEqual(model.pages.map(\.id), [active.id, first])
+            await model.performRedo()
+            XCTAssertEqual(model.pages.map(\.id), [first, active.id])
+            XCTAssertEqual(model.selectedObjectID, note)
+            XCTAssertEqual(model.drawingLayerID, added.layerID)
+            XCTAssertTrue(NativeInkComparison.equal(model.canvas.drawing, drawing))
+            XCTAssertNil(model.error)
+
+            // Same identifier with a changed revision must still reload from disk.
+            _ = try await model.workspace.setPageDetails(active.id, title: "Aggiornata", bookmarked: true)
+            await model.deletePage(first)
+            XCTAssertEqual(model.page?.title, "Aggiornata")
+            XCTAssertNil(model.error)
+        }
+    }
+
+    @MainActor func testDisjointDeletionAdvancesFromTheOpenPageThenFallsBackAtTheEnd() async throws {
+        try await fixture { model in
+            for _ in 1...4 { await model.addPage() }
+            let pages = model.pages
+            guard pages.count == 5 else { return XCTFail("Attese cinque pagine") }
+            await model.select(pages[3])
+            await model.deletePages([pages[0].id, pages[3].id])
+            XCTAssertEqual(model.page?.id, pages[4].id)
+            await model.performUndo()
+            XCTAssertEqual(model.page?.id, pages[3].id)
+            XCTAssertEqual(model.pages.map(\.id), pages.map(\.id))
+            await model.performRedo()
+            XCTAssertEqual(model.page?.id, pages[4].id)
+            await model.deletePages([pages[1].id, pages[4].id])
+            XCTAssertEqual(model.page?.id, pages[2].id)
+            await model.deletePage()
+            XCTAssertEqual(model.pages.count, 1)
+            XCTAssertEqual(model.page?.id, model.pages.first?.id)
+            XCTAssertFalse(pages.contains { $0.id == model.page?.id })
+            XCTAssertNil(model.error)
+        }
+    }
+
     @MainActor func testBulkTrashRestoreAndUndoPreserveTheCurrentPage() async throws {
         try await fixture { model in
             let first = try XCTUnwrap(model.page?.id)

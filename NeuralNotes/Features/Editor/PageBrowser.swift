@@ -2,6 +2,46 @@ import SwiftUI
 import PencilKit
 import NeuralNotesCore
 
+/// The grid and its bulk actions must use the same set of live pages.
+/// Section metadata may still contain IDs of pages in the trash.
+struct PageBrowserScope {
+    let pages: [PageSnapshot]
+    let ids: Set<UUID>
+
+    init(pages: [PageSnapshot], sections: [NotebookSection], sectionFilter: String, onlyBookmarks: Bool) {
+        let sectionIDs: Set<UUID>?
+        let unassigned = sectionFilter == "unassigned"
+        if unassigned {
+            sectionIDs = Set(sections.flatMap(\.pageIDs))
+        } else {
+            sectionIDs = sectionFilter.isEmpty ? nil : (UUID(uuidString: sectionFilter).map {
+                NotebookSections.pages(in: $0, sections: sections)
+            } ?? [])
+        }
+        if sectionIDs == nil && !onlyBookmarks {
+            self.pages = pages
+        } else {
+            self.pages = pages.filter { page in
+                guard !onlyBookmarks || page.isBookmarked == true else { return false }
+                guard let sectionIDs else { return true }
+                return unassigned ? !sectionIDs.contains(page.id) : sectionIDs.contains(page.id)
+            }
+        }
+        ids = Set(self.pages.lazy.map(\.id))
+    }
+
+    /// nil means single-page mode. An empty selection never falls back to the open page.
+    func targets(selection: Set<UUID>?, current: UUID?) -> Set<UUID> {
+        if let selection { return selection.intersection(ids) }
+        guard let current, ids.contains(current) else { return [] }
+        return [current]
+    }
+
+    func canDelete(_ pending: Set<UUID>) -> Bool {
+        !pending.isEmpty && pending.isSubset(of: ids)
+    }
+}
+
 @MainActor
 struct PageBrowser: View {
     @Bindable var model: EditorViewModel
@@ -22,44 +62,25 @@ struct PageBrowser: View {
     @State private var typeDeletionPages: Set<UUID>?
 
     private var outline: [(section: NotebookSection, depth: Int)] { NotebookSections.outline(model.sections) }
-    private var visible: [PageSnapshot] {
-        let assigned = Set(model.sections.flatMap(\.pageIDs))
-        let selected = UUID(uuidString: sectionFilter).map { NotebookSections.pages(in: $0, sections: model.sections) }
-        return model.pages.filter { page in
-            (!onlyBookmarks || page.isBookmarked == true) &&
-            (sectionFilter == "unassigned" ? !assigned.contains(page.id) : selected?.contains(page.id) ?? true)
-        }
+    private var scope: PageBrowserScope {
+        PageBrowserScope(pages: model.pages, sections: model.sections,
+                         sectionFilter: reorder ? "" : sectionFilter, onlyBookmarks: onlyBookmarks)
     }
 
     var body: some View {
+        let visible = scope
         NavigationStack {
-            pageContents
+            pageContents(visible.pages)
             .navigationTitle("Pagine · \(model.pages.count)")
-            .confirmationDialog("Spostare \(deleting.count) pagine nel cestino?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
-                Button("Sposta nel cestino", role: .destructive) {
-                    let ids = deleting; deleting = []
-                    Task { busy = true; defer { busy = false }; await model.deletePages(ids); selected.subtract(ids) }
-                }
+            .confirmationDialog(deletionTitle, isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                Button("Sposta nel cestino", role: .destructive) { confirmDeletion() }
             } message: { Text("Puoi annullare l’eliminazione. I file restano recuperabili.") }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(reorder ? "Fine riordino" : "Riordina") { onlyBookmarks = false; selecting = false; selected = []; reorder.toggle() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { Button(selecting ? "Fine selezione" : "Seleziona") { selecting.toggle(); selected = []; reorder = false } }
-                ToolbarItem(placement: .bottomBar) { Button("Pagine eliminate", systemImage: "clock.arrow.circlepath") { showingTrash = true }.labelStyle(.titleAndIcon) }
-                ToolbarItem(placement: .bottomBar) {
-                    if selecting { Button("Elimina \(selected.count)", role: .destructive) { requestDeletion(selected) }.disabled(selected.isEmpty) }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    if selecting { Button("Tutte") { selected = Set(visible.map(\.id)) } }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Menu("Organizza", systemImage: "folder") {
-                        Button("Sezioni", systemImage: "folder") { managingSections = true }
-                        Button("Collegamenti", systemImage: "link") { showingLinks = true }
-                        Button("Elimina elementi per tipo…", systemImage: "line.3.horizontal.decrease.circle", role: .destructive) {
-                            typeDeletionPages = selecting ? selected : Set([model.page?.id].compactMap { $0 })
-                        }.disabled(selecting && selected.isEmpty)
-                    }
+            .toolbar { controls(visible) }
+            .onChange(of: visible.ids) { _, ids in
+                selected.formIntersection(ids)
+                if !deleting.isSubset(of: ids) {
+                    confirmingDeletion = false
+                    deleting = []
                 }
             }
             .sheet(isPresented: $managingSections) { SectionsPanel(model: model) }
@@ -89,9 +110,50 @@ struct PageBrowser: View {
         }
     }
 
-    private var pageContents: some View {
+    @ToolbarContentBuilder
+    private func controls(_ visible: PageBrowserScope) -> some ToolbarContent {
+        let targets = visible.targets(selection: selecting ? selected : nil, current: model.page?.id)
+        ToolbarItem(placement: .cancellationAction) {
+            Button(reorder ? "Fine riordino" : "Riordina") {
+                onlyBookmarks = false; selecting = false; selected = []; reorder.toggle()
+            }
+        }
+        ToolbarItem(placement: .confirmationAction) { Button("Chiudi") { dismiss() } }
+        ToolbarItem(placement: .primaryAction) {
+            Button(selecting ? "Fine selezione" : "Seleziona") {
+                selecting.toggle(); selected = []; reorder = false
+            }.accessibilityIdentifier("pageBrowserSelect")
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Button("Pagine eliminate", systemImage: "clock.arrow.circlepath") { showingTrash = true }.labelStyle(.titleAndIcon)
+        }
+        ToolbarItem(placement: .bottomBar) {
+            if selecting {
+                Button("Elimina \(targets.count)", role: .destructive) { requestDeletion(targets) }
+                    .disabled(targets.isEmpty || busy).accessibilityIdentifier("pageBrowserDeleteSelection")
+            }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            if selecting {
+                Button("Tutte") { selected = visible.ids }
+                    .disabled(visible.ids.isEmpty || busy).accessibilityIdentifier("pageBrowserSelectAll")
+            }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Menu("Organizza", systemImage: "folder") {
+                Button("Sezioni", systemImage: "folder") { managingSections = true }
+                Button("Collegamenti", systemImage: "link") { showingLinks = true }
+                Button("Elimina elementi per tipo…", systemImage: "line.3.horizontal.decrease.circle", role: .destructive) {
+                    if scope.canDelete(targets) { typeDeletionPages = targets }
+                }.disabled(targets.isEmpty || busy)
+            }
+        }
+    }
+
+    private func pageContents(_ visible: [PageSnapshot]) -> some View {
         VStack(spacing: 0) {
             Toggle("Solo segnalibri", isOn: $onlyBookmarks).padding().disabled(reorder)
+                .accessibilityIdentifier("pageBrowserBookmarks")
             if !model.sections.isEmpty && !reorder { sectionPicker.padding(.horizontal).padding(.bottom, 8) }
             if reorder {
                 List {
@@ -141,6 +203,10 @@ struct PageBrowser: View {
                 }.padding(8).background(model.page?.id == page.id ? Brand.accent.opacity(0.16) : Brand.surface,
                     in: RoundedRectangle(cornerRadius: 12))
             }.buttonStyle(.plain)
+            .accessibilityIdentifier("pageBrowserCard-\(number(page))")
+            .accessibilityLabel(label(page))
+            .accessibilityValue(page.isBookmarked == true ? "Segnalibro" : "")
+            .accessibilityAddTraits(selecting && selected.contains(page.id) ? .isSelected : [])
             .onDrop(of: [SelectionPageDragPayload.type.identifier], delegate: SelectionPageDropDelegate(model: model, pageID: page.id, targeted: .constant(false)))
             .contextMenu {
                 Button(page.isBookmarked == true ? "Rimuovi segnalibro" : "Aggiungi segnalibro", systemImage: "bookmark") {
@@ -148,19 +214,43 @@ struct PageBrowser: View {
                 }
                 Button("Rinomina pagina", systemImage: "pencil") { title = page.title ?? ""; renaming = page }
                 assignmentMenu(page)
-                Button("Elimina elementi per tipo…", systemImage: "line.3.horizontal.decrease.circle", role: .destructive) { typeDeletionPages = [page.id] }
+                Button("Elimina elementi per tipo…", systemImage: "line.3.horizontal.decrease.circle", role: .destructive) {
+                    if scope.canDelete([page.id]) { typeDeletionPages = [page.id] }
+                }
                 Button("Elimina pagina", systemImage: "trash", role: .destructive) { requestDeletion([page.id]) }
             }
             if !selecting {
                 Button("Elimina pagina", systemImage: "trash", role: .destructive) { requestDeletion([page.id]) }
                     .labelStyle(.titleAndIcon).buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityLabel("Elimina pagina \(number(page))")
                     .frame(minHeight: 44).accessibilityIdentifier("deletePage-\(page.id)")
             }
         }
     }
 
+    private var deletionTitle: String {
+        if deleting.count == 1, let id = deleting.first, let index = model.pageOrder[id] {
+            return "Spostare la pagina \(index + 1) nel cestino?"
+        }
+        return "Spostare \(deleting.count) pagine nel cestino?"
+    }
+
     private func requestDeletion(_ ids: Set<UUID>) {
-        deleting = ids; confirmingDeletion = !ids.isEmpty
+        guard !busy, scope.canDelete(ids) else { return }
+        deleting = ids
+        confirmingDeletion = true
+    }
+
+    private func confirmDeletion() {
+        let ids = deleting
+        deleting = []
+        guard !busy, scope.canDelete(ids) else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            // The grid prunes only pages that actually left the document.
+            await model.deletePages(ids)
+        }
     }
 
     private var sectionPicker: some View {
@@ -184,8 +274,10 @@ struct PageBrowser: View {
         Task { busy = true; defer { busy = false }; _ = await model.changeSections { try await $0.assignPages([page.id], toSection: sectionID) } }
     }
 
+    private func number(_ page: PageSnapshot) -> Int { (model.pageOrder[page.id] ?? 0) + 1 }
+
     private func label(_ page: PageSnapshot) -> String {
-        let number = (model.pages.firstIndex(where: { $0.id == page.id }) ?? 0) + 1
+        let number = self.number(page)
         return page.title.map { "\(number) · \($0)" } ?? "Pagina \(number)"
     }
 }

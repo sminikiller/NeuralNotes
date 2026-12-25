@@ -10,7 +10,8 @@ struct TypeDeletionPanel: View {
     @State private var scope: Scope
     @State private var selectedPages: Set<UUID>
     @State private var kinds = Set<PageDeletionKind>()
-    @State private var preview: TypeDeletionPreview?
+    @State private var counted: (request: Request, preview: TypeDeletionPreview)?
+    @State private var pending: Request?
     @State private var counting = false
     @State private var applying = false
     @State private var confirming = false
@@ -30,15 +31,21 @@ struct TypeDeletionPanel: View {
         }
     }
     private var request: Request { Request(scope: scope, ids: ids, refresh: refresh) }
-    private var total: Int { preview?.count(kinds) ?? 0 }
     var body: some View {
+        // A scope change can redraw before the new .task begins counting.
+        // Never offer the previous pages' count or accept it for the new target.
+        let target = request
+        let preview = counted?.request == target ? counted?.preview : nil
+        let total = preview?.count(kinds) ?? 0
+        let elementCount = total == 1 ? "1 elemento" : "\(total) elementi"
+        let pageCount = target.ids.count == 1 ? "1 pagina" : "\(target.ids.count) pagine"
         NavigationStack {
             List {
                 Section("Ambito") {
                     Picker("Pagine", selection: $scope) {
                         ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).disabled(applying)
-                    Text("\(ids.count) pagine").font(.caption).foregroundStyle(.secondary)
+                    Text(pageCount).font(.caption).foregroundStyle(.secondary)
                     if preview?.requiresBackup == true { Text("Prima della modifica viene creato un backup del quaderno.").font(.caption) }
                 }
                 Section("Elementi da eliminare") {
@@ -55,7 +62,7 @@ struct TypeDeletionPanel: View {
                 }
                 Section {
                     if counting || applying { ProgressView(progress).accessibilityIdentifier("typeDeletionProgress") }
-                    Button("Elimina \(total) elementi", role: .destructive) { confirming = true }
+                    Button("Elimina \(elementCount)", role: .destructive) { pending = target; confirming = true }
                         .disabled(counting || applying || preview == nil || total == 0 || model.audio?.recording == true || model.audio?.compressionTask != nil)
                         .accessibilityIdentifier("typeDeletionApply")
                     if model.audio?.recording == true || model.audio?.compressionTask != nil { Text("Concludi la registrazione o la compressione per procedere.").font(.caption) }
@@ -68,8 +75,9 @@ struct TypeDeletionPanel: View {
             .navigationTitle("Elimina elementi per tipo")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Chiudi") { dismiss() }.disabled(applying) } }
             .interactiveDismissDisabled(applying)
-            .task(id: request) { await calculate() }
-            .confirmationDialog("Eliminare \(total) elementi in \(preview?.pageIDs.count ?? 0) pagine?", isPresented: $confirming, titleVisibility: .visible) {
+            .task(id: target) { await calculate(target) }
+            .onChange(of: target) { _, _ in confirming = false; pending = nil }
+            .confirmationDialog("Eliminare \(elementCount) in \(pageCount)?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Elimina elementi", role: .destructive) { apply() }.accessibilityIdentifier("typeDeletionConfirm")
             }
             .alert("Eliminazione non completata", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -88,9 +96,9 @@ struct TypeDeletionPanel: View {
             }
         }
     }
-    private func calculate() async {
-        let requested = request
-        preview = nil
+    private func calculate(_ requested: Request) async {
+        guard !Task.isCancelled, request == requested else { return }
+        counted = nil
         guard !requested.ids.isEmpty, !applying else { counting = false; return }
         counting = true; progress = "Conteggio degli elementi…"
         do {
@@ -98,15 +106,19 @@ struct TypeDeletionPanel: View {
                 guard request == requested else { return }; progress = "Conteggio \(done)/\(total)"
             }
             guard !Task.isCancelled, request == requested else { return }
-            preview = result; counting = false
+            counted = (requested, result); counting = false
         } catch is CancellationError { if request == requested { counting = false } }
         catch { if !Task.isCancelled, request == requested { self.error = error.localizedDescription; counting = false } }
     }
     private func apply() {
-        guard let preview, !applying else { return }; applying = true
+        guard let counted, counted.request == pending, pending == request,
+              !counting, !applying, counted.preview.count(kinds) > 0 else { return }
+        let selectedKinds = kinds
+        pending = nil
+        applying = true
         Task {
             do {
-                _ = try await model.deleteTypes(kinds, preview: preview) { progress = $0 }
+                _ = try await model.deleteTypes(selectedKinds, preview: counted.preview) { progress = $0 }
                 applying = false; dismiss()
             } catch { applying = false; self.error = error.localizedDescription }
         }
